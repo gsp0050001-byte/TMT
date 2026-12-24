@@ -8,6 +8,8 @@ dependencies:
   flutter:
     sdk: flutter
   shared_preferences: 2.5.3
+  # Last cached Pigeon implementation without a native JNI build.
+  path_provider_android: 2.2.20
   supabase_flutter: 2.10.3
   firebase_core: 4.2.0
   firebase_messaging: 16.0.3

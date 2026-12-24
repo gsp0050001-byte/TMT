@@ -8,6 +8,8 @@ android {
     namespace 'com.tmtcio.app'
     compileSdk 36
     ndkVersion flutter.ndkVersion
+    // This app packages prebuilt Flutter libraries and has no CMake sources.
+    if (project.hasProperty("prebuiltEngineOnly")) externalNativeBuild.cmake.path = null
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17

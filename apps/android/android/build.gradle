@@ -5,3 +5,9 @@ subprojects {
     project.evaluationDependsOn(':app')
 }
 tasks.register("clean", Delete) { delete rootProject.buildDir }
+// Compile Android libraries against the same installed platform as the app.
+subprojects { module ->
+    module.plugins.withId('com.android.library') {
+        module.androidComponents.finalizeDsl { dsl -> dsl.compileSdk = 36 }
+    }
+}
