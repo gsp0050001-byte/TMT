@@ -1,0 +1,39 @@
+plugins {
+    id 'com.android.application'
+    id 'org.jetbrains.kotlin.android'
+    id 'dev.flutter.flutter-gradle-plugin'
+}
+if (file('google-services.json').exists()) apply plugin: 'com.google.gms.google-services'
+android {
+    namespace 'com.tmtcio.app'
+    compileSdk 36
+    ndkVersion flutter.ndkVersion
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    kotlinOptions { jvmTarget = '17' }
+    defaultConfig {
+        applicationId 'com.tmtcio.app'
+        minSdk 24
+        targetSdk 36
+        versionCode flutter.versionCode
+        versionName flutter.versionName
+    }
+    signingConfigs {
+        if (System.getenv('KEYSTORE_PATH')) {
+            production {
+                storeFile file(System.getenv('KEYSTORE_PATH'))
+                storePassword System.getenv('STORE_PASSWORD')
+                keyAlias System.getenv('KEY_ALIAS')
+                keyPassword System.getenv('KEY_PASSWORD')
+            }
+        }
+    }
+    buildTypes {
+        release {
+            if (System.getenv('KEYSTORE_PATH')) signingConfig signingConfigs.production
+        }
+    }
+}
+flutter { source '../..' }
