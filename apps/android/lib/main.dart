@@ -813,7 +813,7 @@ class _CioState extends State<Cio> {
           ),
           TextButton(
             onPressed: () => speedPicker(),
-            child: text('${speeds[speed]}× ▾'),
+            child: text('${speeds[speed]}×'),
           ),
         ],
       ),

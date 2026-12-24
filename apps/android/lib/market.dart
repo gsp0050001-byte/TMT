@@ -81,12 +81,10 @@ class Frame {
   final double spot;
   final List<Strike> rows;
   Frame(this.stamp, this.spot, this.rows);
-  late final int center = rows.indexWhere(
-    (r) =>
-        r ==
-        rows.reduce(
-          (a, b) => (a.price - spot).abs() < (b.price - spot).abs() ? a : b,
-        ),
+  late final int center = rows.indexOf(
+    rows.reduce(
+      (a, b) => (a.price - spot).abs() < (b.price - spot).abs() ? a : b,
+    ),
   );
   int get atm => rows[center].price;
   late final near = rows.sublist(center - 5, center + 6);
