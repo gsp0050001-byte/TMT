@@ -41,17 +41,13 @@ jobs:
         with:
           flutter-version: '3.35.7'
           cache: true
-      - run: flutter pub get --enforce-lockfile
-      - run: flutter analyze
-      - run: flutter test --reporter expanded
-      - name: Capture Flutter screens
+      - name: Install Android SDK components
         run: |
-          mkdir -p build/screens
-          SHOT_DIR="$PWD/build/screens" flutter test test/capture.dart
-      - uses: actions/upload-artifact@v4
-        with:
-          name: TMT-CIO-screens
-          path: apps/android/build/screens/*.png
+          sdkmanager "platforms;android-36" "build-tools;35.0.0" "ndk;27.0.12077973"
+          test -x android/gradlew
+      - run: flutter pub get --enforce-lockfile
+      - run: flutter analyze --no-pub
+      - run: flutter test --no-pub --reporter expanded
       - name: Configure optional services
         env:
           GOOGLE_SERVICES: ${{ secrets.GOOGLE_SERVICES_BASE64 }}
@@ -73,18 +69,14 @@ jobs:
           fi
           [[ "$SUPABASE_KEY" != sb_secret_* ]]
           jq -n --arg market "$MARKET_ORIGIN" --arg redirect "$redirect" --arg url "$SUPABASE_URL" --arg key "$SUPABASE_KEY" --arg enabled "$enabled" '{MARKET_ORIGIN:$market,AUTH_REDIRECT:$redirect,SUPABASE_URL:$url,SUPABASE_KEY:$key,FIREBASE:$enabled}' > "$RUNNER_TEMP/defines.json"
-      - run: flutter build apk --debug --dart-define-from-file="$RUNNER_TEMP/defines.json"
-      - name: Validate debug package
-        run: |
-          apk=build/app/outputs/flutter-apk/app-debug.apk
-          tools="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)"
-          "$tools/apksigner" verify "$apk"
-          "$tools/aapt" dump badging "$apk" > build/badging.txt
-          grep -F "package: name='com.tmtcio.app'" build/badging.txt
+      - name: Build and verify ARM64 debug APK
+        run: ./build-debug.sh --dart-define-from-file="$RUNNER_TEMP/defines.json"
       - uses: actions/upload-artifact@v4
         with:
           name: TMT-CIO-debug
-          path: apps/android/build/app/outputs/flutter-apk/app-debug.apk
+          path: |
+            apps/android/build/app/outputs/flutter-apk/app-debug.apk
+            apps/android/build/app/outputs/flutter-apk/app-debug.apk.sha256
           if-no-files-found: error
       - name: Sign release
         if: inputs.release && github.ref == 'refs/heads/main'
@@ -102,7 +94,7 @@ jobs:
           for target in apk appbundle; do
             flutter build "$target" --release --build-number="$((GITHUB_RUN_NUMBER+3))" --dart-define-from-file="$RUNNER_TEMP/defines.json"
           done
-          tools="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)"
+          tools="$ANDROID_HOME/build-tools/35.0.0"
           "$tools/apksigner" verify build/app/outputs/flutter-apk/app-release.apk
           jarsigner -verify build/app/outputs/bundle/release/app-release.aab
       - uses: actions/upload-artifact@v4
@@ -113,3 +105,11 @@ jobs:
             apps/android/build/app/outputs/flutter-apk/app-release.apk
             apps/android/build/app/outputs/bundle/release/app-release.aab
           if-no-files-found: error
+      - name: Capture Flutter screens
+        run: |
+          mkdir -p build/screens
+          SHOT_DIR="$PWD/build/screens" flutter test --no-pub test/capture.dart
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TMT-CIO-screens
+          path: apps/android/build/screens/*.png
