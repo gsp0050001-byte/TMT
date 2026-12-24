@@ -1,7 +1,7 @@
 name: tmt_cio
 description: Native TMT CIO for Android
 publish_to: none
-version: 1.0.0+1
+version: 1.1.0+2
 environment:
   sdk: '>=3.9.0 <4.0.0'
 dependencies:
@@ -19,3 +19,10 @@ dev_dependencies:
     sdk: flutter
 flutter:
   uses-material-design: true
+  assets:
+    - assets/brand.png
+    - assets/OFL.txt
+  fonts:
+    - family: Inter
+      fonts:
+        - asset: assets/Inter.ttf

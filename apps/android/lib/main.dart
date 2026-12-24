@@ -1,25 +1,32 @@
 import 'dart:async';
 import 'dart:math';
+import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 import 'services.dart';
 import 'market.dart';
+import 'design.dart';
+import 'chart.dart';
+import 'chain.dart';
+import 'welcome.dart';
+part 'account.dart';
+part 'alerts.dart';
 
-const blue = Color(0xff245cef),
-    green = Color(0xff069c72),
-    red = Color(0xffe3485a);
 const tabs = ['Home', 'Chain', 'Replay', 'Alerts', 'Settings'];
 const icons = [
-  Icons.home_outlined,
+  Icons.space_dashboard_outlined,
   Icons.table_chart_outlined,
   Icons.history,
-  Icons.notifications_outlined,
+  Icons.notifications_none,
   Icons.settings_outlined,
 ];
 const modes = ['System', 'White', 'Dark'];
-const gap = SizedBox(height: 14);
+const speeds = [1, 2, 5, 10, 30, 60];
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
   try {
     await initialize();
   } catch (_) {
@@ -37,110 +44,234 @@ class Cio extends StatefulWidget {
 
 class _CioState extends State<Cio> {
   SharedPreferences get prefs => widget.prefs;
-  late int theme = prefs.getInt('theme') ?? 0;
+  late int theme = prefs.getInt('theme') ?? 1;
   late bool intro = !(prefs.getBool('ready') ?? false);
-  late int index = prefs.getInt('index') ?? 0;
-  int tab = 0, step = 0, tick = 0;
-  Timer? timer, poll;
-  String token = '', quoteStatus = '';
-  final quotes = <double>[];
-  final messenger = GlobalKey<ScaffoldMessengerState>();
-  late List<String> rules = prefs.getStringList('rules') ?? [];
-  bool nearby = false, busy = false;
-  final email = TextEditingController(),
-      password = TextEditingController(),
-      name = TextEditingController(),
-      access = TextEditingController(),
-      threshold = TextEditingController();
-  String get user => db?.auth.currentUser?.email ?? '';
-  late String displayName =
+  late int liveIndex = prefs.getInt('index') ?? 0, replayIndex = liveIndex;
+  late int liveExp = prefs.getInt('expiry') ?? 0, replayExp = liveExp;
+  late bool full = prefs.getBool('full') ?? false;
+  late int speed = prefs.getInt('speed') ?? 0,
+      chartType = prefs.getInt('chart') ?? 0;
+  late String name =
       db?.auth.currentUser?.userMetadata?['name'] ??
       prefs.getString('name') ??
       'Guest';
+  int tab = 0,
+      day = 14,
+      tick = 0,
+      start = 0,
+      stop = 75,
+      session = 0,
+      alertTab = 0;
+  bool replay = false, loading = false;
+  int get index => replay ? replayIndex : liveIndex;
+  int get exp => replay ? replayExp : liveExp;
+  int get first => index == 3 ? 0 : index;
+  Timer? timer, poll;
+  Feed? feed;
+  final live = <int, List<Frame>>{},
+      contracts = <int, List<String>>{},
+      quotes = <int, List<Point>>{};
+  final nav = GlobalKey<NavigatorState>();
+  final msg = GlobalKey<ScaffoldMessengerState>();
+  late InkSet p;
+  late BuildContext screen;
+  StreamSubscription<AuthState>? authSub;
+  late List<String> rules =
+      prefs.getStringList('alerts2') ??
+      [
+        for (final s in prefs.getStringList('rules') ?? [])
+          jsonEncode({
+            'i': symbols.indexOf(s.split(' ').first),
+            'type': 0,
+            'above': true,
+            'value': double.parse(s.split(' ').last),
+            'on': true,
+          }),
+      ];
+  late List<String> history = prefs.getStringList('history') ?? [];
+  final previous = <String, double>{};
+  @override
+  void initState() {
+    super.initState();
+    authSub = db?.auth.onAuthStateChange.listen((event) {
+      if (!mounted) return;
+      update(
+        () => name =
+            event.session?.user.userMetadata?['name'] ??
+            (event.session == null
+                ? prefs.getString('name') ?? 'Guest'
+                : 'Member'),
+      );
+      if (event.event == AuthChangeEvent.passwordRecovery)
+        account(recover: true);
+    });
+  }
+
   @override
   void dispose() {
+    authSub?.cancel();
     timer?.cancel();
     poll?.cancel();
-    for (final c in [email, password, name, access, threshold]) {
-      c.dispose();
-    }
     super.dispose();
   }
 
-  void notify(String msg) =>
-      messenger.currentState?.showSnackBar(SnackBar(content: Text(msg)));
-  Future<void> action(Future<void> Function() work) async {
-    if (busy) return;
-    setState(() => busy = true);
-    try {
-      await work();
-    } catch (_) {
-      notify('Unable to complete request. Check your details and connection.');
-    } finally {
-      if (mounted) setState(() => busy = false);
-    }
+  void update(VoidCallback f) {
+    if (mounted) setState(f);
   }
 
-  void choose(int i) {
-    disconnect();
-    setState(() {
-      index = i;
-      tick = 0;
+  void note(String s) =>
+      msg.currentState?.showSnackBar(SnackBar(content: Text(s)));
+  void setTheme(int i) {
+    update(() => theme = i);
+    prefs.setInt('theme', i);
+  }
+
+  void go(int i) {
+    update(() {
+      tab = i;
+      if (i == 2) replay = true;
     });
-    prefs.setInt('index', i);
   }
 
   void disconnect() {
     poll?.cancel();
-    token = '';
+    feed = null;
+    contracts.clear();
+    live.clear();
     quotes.clear();
-    access.clear();
-    quoteStatus = '';
+    previous.clear();
+    loading = false;
   }
 
-  Future<void> fetch() async {
-    final selected = index, session = token;
-    try {
-      final price = await quote(selected, session);
-      if (!mounted || token != session || index != selected) return;
-      setState(() {
-        quotes.add(price);
-        if (quotes.length > 90) quotes.removeAt(0);
-        quoteStatus =
-            'Upstox • ${TimeOfDay.now().format(messenger.currentContext!)}';
-      });
-      for (final rule in rules) {
-        final parts = rule.split(' ');
-        final target = double.parse(parts.last);
-        if (parts.first == symbols[index] &&
-            price >= target &&
-            (quotes.length == 1 || quotes[quotes.length - 2] < target))
-          notify('$rule • ₹$price');
+  void connect(String token) {
+    update(() {
+      disconnect();
+      feed = Feed(token);
+      loading = true;
+    });
+    refresh();
+    poll = Timer.periodic(const Duration(seconds: 15), (_) => refresh());
+  }
+
+  int request = 0;
+  Future<void> refresh() async {
+    final api = feed;
+    if (api == null) return;
+    final id = ++request;
+    await Future.wait(
+      List.generate(3, (i) async {
+        try {
+          final dates = contracts[i] ?? await api.contracts(i);
+          if (id != request || api != feed) return;
+          contracts[i] = dates;
+          final f = await api.chain(i, dates[min(liveExp, dates.length - 1)]);
+          if (id != request || api != feed) return;
+          final list = live[i] ??= [];
+          list.add(f);
+          if (list.length > 1500) list.removeAt(0);
+          quotes.remove(i);
+          evaluate(i, f, f.spot);
+        } catch (_) {
+          try {
+            final price = await api.quote(i);
+            if (id != request || api != feed) return;
+            live.remove(i);
+            final q = quotes[i] ??= [];
+            q.add((date: ist(), v: price));
+            if (q.length > 1500) q.removeAt(0);
+            evaluate(i, null, price);
+          } catch (_) {
+            if (id == request && api == feed) {
+              live.remove(i);
+              quotes.remove(i);
+              contracts.remove(i);
+            }
+          }
+        }
+      }),
+    );
+    if (api == feed && id == request) update(() => loading = false);
+  }
+
+  bool get sampleMode => replay || feed == null;
+  final cache = <(int, int, int, int), Frame>{};
+  Frame fixture(int i, int k) => cache.putIfAbsent((
+    i,
+    k,
+    exp,
+    dayForData,
+  ), () => sample(i, k, exp, dayForData));
+  List<Frame> frames(int i) => sampleMode
+      ? [
+          for (int k = replay ? start : 0; k <= (replay ? tick : 75); k++)
+            fixture(i, k),
+        ]
+      : live[i] ?? [];
+  int get dayForData => replay ? day : 14;
+  List<String> datesFor(int i) =>
+      sampleMode ? expiries(i) : (contracts[i] ?? []);
+  String expiry(int i) {
+    final list = datesFor(i);
+    return list.isEmpty ? 'Unavailable' : list[min(exp, list.length - 1)];
+  }
+
+  void changeExp(int v) {
+    update(() {
+      if (replay) {
+        replayExp = v;
+      } else {
+        liveExp = v;
+        previous.clear();
+        live.clear();
+        if (feed != null) {
+          loading = true;
+          refresh();
+        }
       }
-    } catch (_) {
-      if (mounted && token == session)
-        setState(() {
-          disconnect();
-          quoteStatus = 'Connection failed. Check your access token.';
-        });
-    }
+    });
   }
 
-  ThemeData style(Brightness b) {
-    final dark = b == Brightness.dark;
-    final colors = ColorScheme.fromSeed(seedColor: blue, brightness: b)
-        .copyWith(
-          primary: dark ? const Color(0xff91afff) : blue,
-          surface: dark ? const Color(0xff18243b) : Colors.white,
-        );
-    return ThemeData(
-      colorScheme: colors,
-      scaffoldBackgroundColor: dark
-          ? const Color(0xff0e1627)
-          : const Color(0xfff5f7fb),
-      inputDecorationTheme: const InputDecorationTheme(
-        border: OutlineInputBorder(),
-        isDense: true,
+  Future<void> sheet(String title, Widget Function(StateSetter) builder) =>
+      showModalBottomSheet(
+        context: screen,
+        isScrollControlled: true,
+        useSafeArea: true,
+        builder: (c) => Padding(
+          padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(c).bottom),
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
+            child: StatefulBuilder(
+              builder: (_, set) => Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                mainAxisSize: MainAxisSize.min,
+                children: [text(title, 18), gap, builder(set)],
+              ),
+            ),
+          ),
+        ),
+      );
+  void options(
+    String title,
+    List<String> labels,
+    int active,
+    ValueChanged<int> set,
+  ) {
+    sheet(
+      title,
+      (_) => Column(
+        children: [
+          for (final (i, s) in labels.indexed)
+            ListTile(
+              title: Text(s),
+              trailing: i == active
+                  ? Icon(Icons.check_circle, color: p.green)
+                  : null,
+              onTap: () {
+                nav.currentState!.pop();
+                set(i);
+              },
+            ),
+        ],
       ),
     );
   }
@@ -149,640 +280,553 @@ class _CioState extends State<Cio> {
   Widget build(BuildContext context) => MaterialApp(
     title: 'TMT CIO',
     debugShowCheckedModeBanner: false,
-    scaffoldMessengerKey: messenger,
-    theme: style(Brightness.light),
-    darkTheme: style(Brightness.dark),
+    navigatorKey: nav,
+    scaffoldMessengerKey: msg,
+    theme: style(false),
+    darkTheme: style(true),
     themeMode: ThemeMode.values[theme],
-    home: Scaffold(
-      appBar: AppBar(
-        title: const FittedBox(
-          fit: BoxFit.scaleDown,
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              DecoratedBox(
-                decoration: BoxDecoration(
-                  color: blue,
-                  borderRadius: BorderRadius.all(Radius.circular(9)),
-                ),
-                child: Padding(
-                  padding: EdgeInsets.all(5),
-                  child: Icon(Icons.signal_cellular_alt, color: Colors.white),
-                ),
+    home: Builder(
+      builder: (ctx) {
+        screen = ctx;
+        p = colors(ctx);
+        return Scaffold(
+          body: SafeArea(
+            bottom: intro,
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 760),
+                child: intro
+                    ? Welcome(theme, setTheme, (auth) {
+                        prefs.setBool('ready', true);
+                        update(() => intro = false);
+                        if (auth) account();
+                      }, togglePush)
+                    : Column(
+                        children: [
+                          header(),
+                          Expanded(
+                            child: IndexedStack(
+                              index: tab,
+                              children: [
+                                for (int j = 0; j < 5; j++)
+                                  TickerMode(enabled: j == tab, child: page(j)),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
               ),
-              Text('  TMT ', style: TextStyle(fontWeight: FontWeight.w800)),
-              Text(
-                'CIO',
-                style: TextStyle(color: blue, fontWeight: FontWeight.w800),
-              ),
-            ],
-          ),
-        ),
-        actions: const [
-          Chip(
-            label: Text(
-              'Sample data',
-              style: TextStyle(color: Color(0xff885208), fontSize: 12),
             ),
-            backgroundColor: Color(0xfffff5dc),
-            side: BorderSide.none,
           ),
-          SizedBox(width: 12),
-        ],
-      ),
-      body: SafeArea(
-        child: ListView(
-          key: ValueKey((tab, step)),
-          padding: const EdgeInsets.all(16),
+          bottomNavigationBar: intro
+              ? null
+              : Container(
+                  decoration: BoxDecoration(
+                    color: p.card,
+                    border: Border(top: BorderSide(color: p.line)),
+                  ),
+                  child: SafeArea(
+                    top: false,
+                    child: Row(
+                      children: [
+                        for (final (i, s) in tabs.indexed)
+                          Expanded(
+                            child: Semantics(
+                              selected: tab == i,
+                              button: true,
+                              child: InkWell(
+                                onTap: () => go(i),
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    AnimatedContainer(
+                                      duration: const Duration(
+                                        milliseconds: 220,
+                                      ),
+                                      width: tab == i ? 32 : 0,
+                                      height: 3,
+                                      decoration: BoxDecoration(
+                                        color: p.green,
+                                        borderRadius: BorderRadius.circular(4),
+                                      ),
+                                    ),
+                                    small,
+                                    Icon(
+                                      icons[i],
+                                      size: 22,
+                                      color: tab == i ? p.green : p.sub,
+                                    ),
+                                    const SizedBox(height: 3),
+                                    fit(
+                                      text(s, 11, tab == i ? p.green : p.sub),
+                                    ),
+                                    const SizedBox(height: 8),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+        );
+      },
+    ),
+  );
+  Widget header() => Container(
+    color: p.card,
+    padding: const EdgeInsets.fromLTRB(16, 6, 12, 8),
+    child: Column(
+      children: [
+        Row(
           children: [
-            if (intro)
-              ...wizard()
-            else ...[
-              heading(
-                [
-                  'Market overview',
-                  'Advanced option chain',
-                  'Historical replay',
-                  'Price alerts',
-                  'Settings',
-                ][tab],
+            Expanded(child: fit(brand(p))),
+            IconButton(
+              tooltip: p.dark ? 'White theme' : 'Dark theme',
+              onPressed: () => setTheme(p.dark ? 1 : 2),
+              icon: Icon(
+                p.dark ? Icons.light_mode_outlined : Icons.dark_mode_outlined,
+                size: 21,
               ),
-              gap,
-              if (tab < 3) ...[selector(), gap],
-              if (tab == 0) ...[
-                for (final i in selected) ...dashboard(i),
-                if (index < 3) trading(),
-              ],
-              if (tab == 1) ...optionChain(),
-              if (tab == 2) ...replay(),
-              if (tab == 3) ...alerts(),
-              if (tab == 4) ...settings(),
-            ],
+            ),
+            IconButton(
+              tooltip: 'Alerts',
+              onPressed: () => go(3),
+              icon: const Icon(Icons.notifications_none),
+            ),
+            avatar(),
           ],
         ),
-      ),
-      bottomNavigationBar: intro
-          ? null
-          : NavigationBar(
-              height: 72,
-              selectedIndex: tab,
-              onDestinationSelected: (i) {
-                timer?.cancel();
-                setState(() => tab = i);
-              },
-              destinations: [
-                for (int i = 0; i < 5; i++)
-                  NavigationDestination(icon: Icon(icons[i]), label: tabs[i]),
-              ],
-            ),
-    ),
-  );
-  List<int> get selected => index == 3 ? [0, 1, 2] : [index];
-  Widget heading(String s) => Text(
-    s,
-    style: const TextStyle(
-      fontSize: 23,
-      fontWeight: FontWeight.bold,
-      letterSpacing: -.6,
-    ),
-  );
-  Widget label(String s) => Text(
-    s,
-    style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
-  );
-  Widget panel(List<Widget> children) => Card(
-    elevation: 0,
-    margin: const EdgeInsets.only(bottom: 14),
-    shape: RoundedRectangleBorder(
-      borderRadius: BorderRadius.circular(16),
-      side: const BorderSide(color: Color(0x258495b2)),
-    ),
-    child: Padding(
-      padding: const EdgeInsets.all(16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: children,
-      ),
-    ),
-  );
-  Widget selector() => Wrap(
-    spacing: 5,
-    children: [
-      for (final (i, s) in [...symbols, 'ALL'].indexed)
-        ChoiceChip(
-          showCheckmark: false,
-          labelPadding: EdgeInsets.zero,
-          padding: const EdgeInsets.symmetric(horizontal: 7),
-          label: Text(s, style: const TextStyle(fontSize: 12)),
-          selected: index == i,
-          onSelected: (_) => choose(i),
-        ),
-    ],
-  );
-  Widget appearance() => Wrap(
-    spacing: 8,
-    children: [
-      for (final (i, s) in modes.indexed)
-        ChoiceChip(
-          label: Text(s),
-          selected: theme == i,
-          onSelected: (_) {
-            setState(() => theme = i);
-            prefs.setInt('theme', i);
-          },
-        ),
-    ],
-  );
-  List<Widget> wizard() => [
-    const SizedBox(height: 48),
-    LinearProgressIndicator(value: (step + 1) / 2),
-    gap,
-    heading(step == 0 ? 'Welcome to TMT CIO' : 'Choose your market'),
-    gap,
-    Text(
-      step == 0
-          ? 'Explore open interest, options and momentum with illustrative market data.'
-          : 'Select an index or view all three together. You can change this any time.',
-    ),
-    gap,
-    if (step == 0) ...[label('Appearance'), appearance()] else selector(),
-    gap,
-    FilledButton(
-      onPressed: () {
-        if (step == 0) {
-          setState(() => step = 1);
-        } else {
-          prefs.setBool('ready', true);
-          setState(() => intro = false);
-        }
-      },
-      child: Text(step == 0 ? 'Continue' : 'Open dashboard'),
-    ),
-    if (step == 1)
-      TextButton(
-        onPressed: () => setState(() => step = 0),
-        child: const Text('Back'),
-      ),
-  ];
-  Widget metric(String s, String v, [Color? color]) => Expanded(
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(s),
-        Text(
-          v,
-          style: TextStyle(
-            fontWeight: FontWeight.bold,
-            color: color,
-            fontSize: 18,
-          ),
-        ),
+        if (tab < 3) status(),
       ],
     ),
   );
-  List<Widget> dashboard(int i) {
-    final rows = chain(i, 12), cio = samples[i].last;
-    final call = sum(rows, (r) => r.call),
-        put = sum(rows, (r) => r.put),
-        dc = sum(rows, (r) => r.dc),
-        dp = sum(rows, (r) => r.dp);
-    return [
-      panel([
-        label(symbols[i]),
-        gap,
+  Widget status() {
+    final stamp = sampleMode
+        ? sample(first, replay ? tick : 75, exp, dayForData).stamp
+        : live[first]?.last.stamp ?? quotes[first]?.last.date;
+    final state = replay
+        ? 'Replay • Sample'
+        : feed == null
+        ? 'Sample • Offline'
+        : loading
+        ? 'Connecting'
+        : stamp == null
+        ? 'Disconnected'
+        : ist().difference(stamp).inSeconds > 45
+        ? 'Stale'
+        : live[first] != null
+        ? 'Upstox • Chain'
+        : 'Upstox • Spot only';
+    final c = sampleMode
+        ? (p.dark ? const Color(0xffffa75f) : amber)
+        : state.startsWith('Upstox')
+        ? p.green
+        : p.red;
+    return Padding(
+      padding: const EdgeInsets.only(top: 4),
+      child: pair(
         Row(
           children: [
-            SizedBox.square(
-              dimension: 106,
-              child: Stack(
-                alignment: Alignment.center,
-                children: [
-                  Positioned.fill(
-                    child: CircularProgressIndicator(
-                      value: cio / 100,
-                      strokeWidth: 10,
-                      strokeCap: StrokeCap.round,
-                      color: blue,
-                      backgroundColor: blue.withAlpha(30),
+            Icon(Icons.circle, size: 8, color: c),
+            space,
+            text(state, 11, c),
+          ],
+        ),
+        text(
+          stamp == null
+              ? 'No updates'
+              : '${sampleMode ? '14 Mar 2024'.replaceFirst('14', '$dayForData') : 'Received'}  ·  ${time(stamp)}:${two(stamp.second)} IST',
+          10,
+          p.sub,
+        ),
+      ),
+    );
+  }
+
+  Widget page(int j) {
+    final data = frames(first);
+    final list = <Widget>[
+      if (j < 3) ...[
+        if (j != 2)
+          segments(['Live Market', 'Market Replay'], replay ? 1 : 0, (i) {
+            update(() => replay = i == 1);
+            if (i == 0)
+              timer?.cancel();
+            else
+              go(2);
+          }),
+        segments(
+          ['ALL', ...symbols.take(3)],
+          (index + 1) % 4,
+          (i) => update(() {
+            if (replay) {
+              replayIndex = (i + 3) % 4;
+            } else {
+              liveIndex = (i + 3) % 4;
+            }
+          }),
+          underline: true,
+        ),
+        if (j == 2) controls(),
+        if (index == 3) ...[
+          gap,
+          for (int i = 0; i < 3; i++) overview(i),
+        ] else ...[
+          pair(
+            text(j == 1 ? 'Option chain' : 'Expiry', 13, p.sub),
+            TextButton.icon(
+              onPressed: datesFor(index).isEmpty
+                  ? null
+                  : () => options(
+                      'Select expiry',
+                      datesFor(index),
+                      exp,
+                      changeExp,
                     ),
-                  ),
-                  Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [heading('$cio%'), const Text('CIO')],
-                  ),
+              icon: const Icon(Icons.calendar_month_outlined, size: 16),
+              label: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  text(expiry(index), 13),
+                  const Icon(Icons.expand_more, size: 16),
                 ],
               ),
             ),
-            const SizedBox(width: 28),
+          ),
+          if (loading && !sampleMode)
+            const Skeleton()
+          else if (data.isEmpty) ...[
+            panel([
+              text('Option data unavailable'),
+              small,
+              text(
+                'Check your Upstox token and data access in Settings.',
+                12,
+                p.sub,
+              ),
+            ]),
+            if (quotes[first] != null)
+              panel([
+                text('Spot  ₹${fmt(quotes[first]!.last.v, 2)}', 18),
+                Series(quotes[first]!),
+              ]),
+          ] else if (j == 1)
+            Chain(data.last)
+          else
+            ...dashboard(data),
+        ],
+      ] else if (j == 3)
+        ...alertPage()
+      else
+        ...settings(),
+    ];
+    return ListView(
+      key: PageStorageKey(j),
+      padding: const EdgeInsets.fromLTRB(12, 12, 12, 18),
+      children: list,
+    );
+  }
+
+  Widget overview(int i) {
+    final d = frames(i);
+    if (d.isEmpty) return panel([text('${symbols[i]} • No chain data')]);
+    final f = d.last;
+    return InkWell(
+      onTap: () => update(() {
+        if (replay) {
+          replayIndex = i;
+        } else {
+          liveIndex = i;
+        }
+      }),
+      child: panel([
+        Row(
+          children: [
+            ring(f, 82),
+            space,
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text('Spot price'),
-                  heading('₹${spots[i].toStringAsFixed(2)}'),
-                  gap,
-                  label('PCR   ${pcr(call, put)}'),
+                  text(symbols[i]),
+                  fit(text('₹${fmt(f.spot, 2)}', 19)),
+                  text(
+                    'PCR  ${f.ratio(full)?.toStringAsFixed(2) ?? '—'}',
+                    12,
+                    p.blue,
+                  ),
+                ],
+              ),
+            ),
+            SizedBox(
+              width: 80,
+              height: 44,
+              child: Series(points(d), spark: true),
+            ),
+          ],
+        ),
+      ]),
+    );
+  }
+
+  List<Point> points(List<Frame> d, [bool score = false]) => [
+    for (final f in d) (date: f.stamp, v: score ? f.score : f.spot),
+  ];
+  List<Widget> dashboard(List<Frame> data) {
+    final f = data.last, delta = (data.last.spot / data.first.spot - 1) * 100;
+    final width = max(1, max(f.dc.abs(), f.dp.abs()));
+    Widget oi(bool put) {
+      final c = put ? p.green : p.red;
+      final n = put ? f.dp : f.dc;
+      return Expanded(
+        child: panel([
+          pair(
+            text(put ? 'Put OI' : 'Call OI', 12, p.sub),
+            tag(put ? 'PE' : 'CE', c),
+          ),
+          small,
+          fit(text(fmt(f.total(put)), 19)),
+          small,
+          fit(text('${signed(n)}  Δ OI', 12, c)),
+          gap,
+          LayoutBuilder(
+            builder: (_, box) => Stack(
+              alignment: Alignment.center,
+              children: [
+                Container(
+                  height: 6,
+                  decoration: BoxDecoration(
+                    color: p.line,
+                    borderRadius: BorderRadius.circular(3),
+                  ),
+                ),
+                Positioned(
+                  left: box.maxWidth / 2 * (1 + min(n, 0) / width),
+                  child: Container(
+                    height: 6,
+                    width: box.maxWidth * .5 * n.abs() / width,
+                    color: c,
+                  ),
+                ),
+                Container(width: 1, height: 12, color: p.sub),
+              ],
+            ),
+          ),
+        ], pad: 12),
+      );
+    }
+
+    return [
+      panel([
+        Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  text('${symbols[index]}  •  SPOT', 11, p.sub),
+                  fit(text('₹${fmt(f.spot, 2)}', 25, p.ink, FontWeight.w700)),
+                  small,
+                  text(
+                    '${signed(delta, 2)}%  since start',
+                    11,
+                    delta >= 0 ? p.green : p.red,
+                  ),
+                ],
+              ),
+            ),
+            space,
+            SizedBox(
+              width: 115,
+              height: 54,
+              child: Series(points(data), spark: true),
+            ),
+          ],
+        ),
+        const Divider(),
+        Row(
+          children: [
+            ring(f, min(152.0, MediaQuery.sizeOf(screen).width * .38)),
+            const SizedBox(width: 18),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  text('Put / Call Ratio', 12, p.sub),
+                  text(
+                    f.ratio(full)?.toStringAsFixed(2) ?? '—',
+                    24,
+                    p.blue,
+                    FontWeight.bold,
+                  ),
+                  InkWell(
+                    onTap: () => options(
+                      'PCR scope',
+                      ['ATM ±5', 'Full chain'],
+                      full ? 1 : 0,
+                      (i) {
+                        update(() => full = i == 1);
+                        prefs.setBool('full', full);
+                      },
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 6),
+                      child: tag(full ? 'Full chain' : 'ATM ±5', p.blue),
+                    ),
+                  ),
+                  small,
+                  text('ATM strike', 12, p.sub),
+                  fit(text('${fmt(f.atm)}  ·  11 strikes', 13)),
                 ],
               ),
             ),
           ],
         ),
-        gap,
-        const Divider(),
-        Row(
-          children: [
-            metric('Call OI', '$call', red),
-            metric('Put OI', '$put', green),
-          ],
-        ),
-        gap,
-        label('OI change comparison'),
-        gap,
-        ClipRRect(
-          borderRadius: BorderRadius.circular(8),
-          child: Row(
-            children: [
-              Expanded(
-                flex: dc,
-                child: Container(height: 10, color: red),
-              ),
-              Expanded(
-                flex: dp,
-                child: Container(height: 10, color: green),
-              ),
-            ],
-          ),
-        ),
-        gap,
-        Row(
-          children: [
-            metric('Calls', '+$dc', red),
-            metric('Puts', '+$dp', green),
-          ],
-        ),
       ]),
+      Row(children: [oi(false), space, oi(true)]),
       panel([
-        label('${symbols[i]} • CIO momentum'),
-        gap,
-        chart(samples[i].map((n) => n.toDouble()).toList()),
-        const Text(
-          '09:15                      Sample                      15:15',
-          style: TextStyle(fontSize: 11),
+        pair(
+          text('Net OI change', 13, p.sub),
+          text(signed(f.dp - f.dc), 17, p.mood(f.score)),
         ),
+        small,
+        text('Put Δ − Call Δ   •   vs previous close', 11, p.sub),
+      ], pad: 12),
+      panel([Series(points(data, true), momentum: true)]),
+      panel([
+        Series(points(data), initial: chartType, key: ValueKey(chartType)),
       ]),
     ];
   }
 
-  Widget chart(List<double> values) =>
-      SizedBox(height: 145, child: CustomPaint(painter: Plot(values.toList())));
-  Widget trading() => panel([
-    label('Trading chart'),
-    gap,
-    if (token.isEmpty) ...[
-      const Text(
-        'Sample spot prices • Connect Upstox in Settings for live quotes.',
-      ),
-      chart(prices(index)),
-    ] else ...[
-      const Text('LIVE • Upstox • 15 second refresh'),
-      if (quotes.isNotEmpty) ...[heading('₹${quotes.last}'), chart(quotes)],
-    ],
-    Text(quoteStatus),
-  ]);
-  List<Widget> optionChain() => [
-    SwitchListTile(
-      title: const Text('Near the money only'),
-      value: nearby,
-      onChanged: (v) => setState(() => nearby = v),
-    ),
-    for (final i in selected)
-      panel([
-        label('${symbols[i]} • ₹${spots[i]}'),
-        const Text('Sample expiry • 21 Mar 2024'),
-        gap,
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: DataTable(
-            columnSpacing: 16,
-            horizontalMargin: 2,
-            columns: [
-              for (final h in [
-                'Call OI',
-                'Δ OI',
-                'CE ₹',
-                'Strike',
-                'PE ₹',
-                'Δ OI',
-                'Put OI',
-              ])
-                DataColumn(label: Text(h)),
-            ],
-            rows: [
-              for (final (n, r) in chain(i, 12).indexed)
-                if (!nearby || (n - 5).abs() <= 2)
-                  DataRow(
-                    color: n == 5
-                        ? WidgetStatePropertyAll(blue.withAlpha(30))
-                        : null,
-                    cells: [
-                      for (final value in [
-                        r.call,
-                        r.dc,
-                        r.ce.toStringAsFixed(2),
-                        r.strike,
-                        r.pe.toStringAsFixed(2),
-                        r.dp,
-                        r.put,
-                      ])
-                        DataCell(Text('$value')),
-                    ],
-                  ),
-            ],
-          ),
-        ),
-      ]),
-  ];
-  List<Widget> replay() => [
-    label(
-      '14 Mar 2024 • ${(9 + tick ~/ 2).toString().padLeft(2, '0')}:${tick.isEven ? '15' : '45'} IST',
-    ),
-    gap,
-    Slider(
-      value: tick.toDouble(),
-      max: 12,
-      divisions: 12,
-      onChanged: (v) => setState(() => tick = v.round()),
-    ),
-    FilledButton.icon(
-      onPressed: () {
-        if (timer?.isActive == true) {
-          setState(() => timer!.cancel());
-          return;
+  int elapsed = 0;
+  void play() {
+    timer?.cancel();
+    if (tick >= stop) tick = start;
+    timer = Timer.periodic(
+      const Duration(seconds: 1),
+      (_) => update(() {
+        elapsed += speeds[speed];
+        if (elapsed >= 300) {
+          tick = min(stop, tick + 1);
+          elapsed -= 300;
         }
-        setState(() {
-          if (tick == 12) tick = 0;
-          timer = Timer.periodic(
-            const Duration(seconds: 1),
-            (t) => setState(() {
-              tick = min(12, tick + 1);
-              if (tick == 12) t.cancel();
-            }),
-          );
-        });
-      },
-      icon: Icon(timer?.isActive == true ? Icons.pause : Icons.play_arrow),
-      label: Text(timer?.isActive == true ? 'Pause' : 'Play'),
-    ),
-    gap,
-    for (final i in selected)
-      panel([
-        label('${symbols[i]} • CIO ${samples[i][tick]}%'),
-        heading('₹${prices(i)[tick].toStringAsFixed(2)}'),
-        chart(prices(i).take(tick + 1).toList()),
-      ]),
-  ];
-  List<Widget> alerts() => [
-    panel([
-      label('Spot price at or above'),
-      gap,
-      selector(),
-      gap,
-      TextField(
-        controller: threshold,
-        keyboardType: const TextInputType.numberWithOptions(decimal: true),
-        decoration: const InputDecoration(labelText: 'Price in ₹'),
-      ),
-      gap,
-      FilledButton(
-        onPressed: () {
-          final v = double.tryParse(threshold.text);
-          if (v == null || !v.isFinite || v <= 0) {
-            notify('Enter a positive price.');
-            return;
-          }
-          setState(() {
-            for (final i in selected) {
-              final rule = '${symbols[i]} ≥ $v';
-              if (!rules.contains(rule)) rules.add(rule);
-            }
-          });
-          prefs.setStringList('rules', rules);
-          threshold.clear();
-        },
-        child: const Text('Create alert'),
-      ),
-      const Text(
-        'Checked in the foreground for the connected Upstox index. Switching indices disconnects the feed.',
-      ),
-    ]),
-    for (final r in rules)
-      ListTile(
-        title: Text(r),
-        trailing: IconButton(
-          icon: const Icon(Icons.delete_outline),
-          onPressed: () {
-            setState(() => rules.remove(r));
-            prefs.setStringList('rules', rules);
-          },
-        ),
-      ),
-    SwitchListTile(
-      title: const Text('Market push notifications'),
-      subtitle: Text(
-        pushConfigured
-            ? 'General Firebase updates'
-            : 'Firebase configuration required',
-      ),
-      value: prefs.getBool('push') ?? false,
-      onChanged: !pushConfigured || busy
-          ? null
-          : (v) => action(() async {
-              await notifications(v);
-              await prefs.setBool('push', v);
-            }),
-    ),
-  ];
-  Future<void> auth(bool signup) => action(() async {
-    final credentials = db!.auth;
-    if (signup) {
-      await credentials.signUp(
-        email: email.text.trim(),
-        password: password.text,
-      );
-      if (credentials.currentUser == null)
-        notify('Check your email to confirm your account.');
-    } else {
-      await credentials.signInWithPassword(
-        email: email.text.trim(),
-        password: password.text,
-      );
-    }
-    password.clear();
-    name.clear();
-    displayName = credentials.currentUser?.userMetadata?['name'] ?? 'Member';
-  });
-  List<Widget> settings() => [
-    panel([label('Appearance'), appearance()]),
-    panel([
-      label('User profile'),
-      gap,
-      Text('$displayName  $user'),
-      gap,
-      TextField(
-        controller: name,
-        decoration: const InputDecoration(labelText: 'Display name'),
-      ),
-      gap,
-      OutlinedButton(
-        onPressed: busy
-            ? null
-            : () => action(() async {
-                final v = name.text.trim();
-                if (v.isEmpty) return;
-                if (user.isNotEmpty) {
-                  await saveProfile(v);
-                } else {
-                  await prefs.setString('name', v);
-                }
-                displayName = v;
-                name.clear();
-              }),
-        child: const Text('Save profile'),
-      ),
-      if (user.isEmpty) ...[
-        gap,
-        label('Account'),
-        gap,
-        if (db == null)
-          const Text('Guest mode • Supabase configuration required to sign in.')
-        else ...[
-          TextField(
-            controller: email,
-            keyboardType: TextInputType.emailAddress,
-            decoration: const InputDecoration(labelText: 'Email'),
-          ),
-          gap,
-          TextField(
-            controller: password,
-            obscureText: true,
-            decoration: const InputDecoration(labelText: 'Password'),
-          ),
-          gap,
-        ],
-        FilledButton(
-          onPressed: db == null || busy ? null : () => auth(false),
-          child: const Text('Login'),
-        ),
-        TextButton(
-          onPressed: db == null || busy ? null : () => auth(true),
-          child: const Text('Sign up'),
-        ),
-      ] else
-        TextButton(
-          onPressed: () => action(() async {
-            disconnect();
-            await db!.auth.signOut();
-            displayName = prefs.getString('name') ?? 'Guest';
-            name.clear();
-          }),
-          child: const Text('Log out'),
-        ),
-    ]),
-    panel([
-      label('Upstox • read-only quotes'),
-      gap,
-      if (index == 3)
-        const Text('Select one index on Home to connect.')
-      else if (token.isEmpty) ...[
-        Text(
-          'Connect ${symbols[index]} using a temporary access token. Kept in memory only. Only the trading chart and foreground alerts use this feed.',
-        ),
-        gap,
-        TextField(
-          controller: access,
-          obscureText: true,
-          enableSuggestions: false,
-          autocorrect: false,
-          decoration: const InputDecoration(labelText: 'Upstox access token'),
-        ),
-        gap,
-        FilledButton(
-          onPressed: () {
-            if (access.text.trim().isEmpty) return;
-            setState(() {
-              token = access.text.trim();
-              access.clear();
-              quoteStatus = 'Connecting…';
-            });
-            fetch();
-            poll = Timer.periodic(const Duration(seconds: 15), (_) => fetch());
-          },
-          child: const Text('Connect'),
-        ),
-      ] else
-        OutlinedButton(
-          onPressed: () => setState(disconnect),
-          child: const Text('Disconnect'),
-        ),
-      Text(quoteStatus),
-    ]),
-  ];
-}
-
-class Plot extends CustomPainter {
-  final List<double> values;
-  Plot(this.values);
-  @override
-  void paint(Canvas canvas, Size size) {
-    if (values.isEmpty) return;
-    final low = values.reduce(min), high = values.reduce(max);
-    final path = Path();
-    for (int j = 0; j < 5; j++) {
-      final y = size.height * j / 4;
-      canvas.drawLine(
-        Offset(0, y),
-        Offset(size.width, y),
-        Paint()..color = const Color(0x298495b2),
-      );
-    }
-    Offset end = Offset.zero;
-    for (final (i, v) in values.indexed) {
-      end = Offset(
-        size.width * i / max(1, values.length - 1),
-        high == low
-            ? size.height / 2
-            : 8 + (size.height - 16) * (high - v) / (high - low),
-      );
-      if (i == 0) {
-        path.moveTo(end.dx, end.dy);
-      } else {
-        path.lineTo(end.dx, end.dy);
-      }
-    }
-    canvas.drawPath(
-      path,
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 2.8
-        ..strokeJoin = StrokeJoin.round
-        ..color = blue,
-    );
-    canvas.drawCircle(end, 4, Paint()..color = blue);
-    path
-      ..lineTo(end.dx, size.height)
-      ..lineTo(0, size.height)
-      ..close();
-    canvas.drawPath(
-      path,
-      Paint()
-        ..shader = LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [blue.withAlpha(60), blue.withAlpha(0)],
-        ).createShader(Offset.zero & size),
+        if (tick == stop) {
+          elapsed = 0;
+          timer?.cancel();
+        }
+      }),
     );
   }
 
-  @override
-  bool shouldRepaint(Plot oldDelegate) => true;
+  Widget controls() {
+    final playing = timer?.isActive ?? false;
+    String stamp(int t) => time(sample(first, t, exp, day).stamp);
+    return panel([
+      pair(
+        tag('REPLAY MODE', amber),
+        TextButton(
+          onPressed: () => options(
+            'Historical date • sample coverage',
+            [for (final d in dates) '$d March 2024'],
+            dates.indexOf(day),
+            (i) => update(() {
+              day = dates[i];
+              tick = start;
+            }),
+          ),
+          child: text('$day Mar 2024'),
+        ),
+      ),
+      segments(
+        ['Full session', 'Morning', 'Afternoon'],
+        session,
+        (i) => update(() {
+          session = i;
+          start = i == 2 ? 33 : 0;
+          stop = i == 1 ? 33 : 75;
+          tick = start;
+          elapsed = 0;
+          timer?.cancel();
+        }),
+      ),
+      gap,
+      pair(
+        text(
+          playing
+              ? '${time(fixture(first, tick).stamp.add(Duration(seconds: elapsed)))}:${two(elapsed % 60)} IST'
+              : '${stamp(tick)} IST',
+          18,
+        ),
+        text('${tick - start + 1} / ${stop - start + 1} frames', 11, p.sub),
+      ),
+      Slider(
+        value: tick.toDouble(),
+        min: start.toDouble(),
+        max: stop.toDouble(),
+        divisions: stop - start,
+        onChanged: (v) => update(() {
+          elapsed = 0;
+          tick = v.round();
+        }),
+      ),
+      pair(text(stamp(start), 11, p.sub), text(stamp(stop), 11, p.sub)),
+      Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          IconButton(
+            tooltip: 'Restart',
+            icon: const Icon(Icons.replay),
+            onPressed: () => update(() {
+              elapsed = 0;
+              tick = start;
+            }),
+          ),
+          IconButton(
+            tooltip: 'Step back',
+            onPressed: () => update(() {
+              elapsed = 0;
+              tick = max(start, tick - 1);
+            }),
+            icon: const Icon(Icons.skip_previous),
+          ),
+          IconButton.filled(
+            tooltip: playing ? 'Pause' : 'Play',
+            onPressed: () => update(() {
+              if (playing) {
+                timer!.cancel();
+              } else {
+                play();
+              }
+            }),
+            icon: Icon(playing ? Icons.pause : Icons.play_arrow),
+          ),
+          IconButton(
+            tooltip: 'Step forward',
+            onPressed: () => update(() {
+              elapsed = 0;
+              tick = min(stop, tick + 1);
+            }),
+            icon: const Icon(Icons.skip_next),
+          ),
+          TextButton(
+            onPressed: () => speedPicker(),
+            child: text('${speeds[speed]}× ▾'),
+          ),
+        ],
+      ),
+      text('3 sample sessions  •  5 min per frame', 11, p.sub),
+    ]);
+  }
+
+  void speedPicker() =>
+      options('Playback speed', [for (final v in speeds) '${v}×'], speed, (i) {
+        update(() {
+          speed = i;
+          if (timer?.isActive == true) play();
+        });
+        prefs.setInt('speed', i);
+      });
 }

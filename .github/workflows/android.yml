@@ -13,7 +13,7 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 50
     defaults:
       run:
         working-directory: apps/android
@@ -29,7 +29,15 @@ jobs:
           cache: true
       - run: flutter pub get
       - run: flutter analyze
-      - run: flutter test
+      - run: flutter test --reporter expanded
+      - name: Capture Flutter screens
+        run: |
+          mkdir -p build/screens
+          SHOT_DIR="$PWD/build/screens" flutter test test/capture.dart
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TMT-CIO-screens
+          path: apps/android/build/screens/*.png
       - name: Configure optional services
         env:
           GOOGLE_SERVICES: ${{ secrets.GOOGLE_SERVICES_BASE64 }}
@@ -43,6 +51,13 @@ jobs:
           fi
           jq -n --arg url "$SUPABASE_URL" --arg key "$SUPABASE_KEY" --arg enabled "$enabled" '{SUPABASE_URL:$url,SUPABASE_KEY:$key,FIREBASE:$enabled}' > "$RUNNER_TEMP/defines.json"
       - run: flutter build apk --debug --dart-define-from-file="$RUNNER_TEMP/defines.json"
+      - name: Validate debug package
+        run: |
+          apk=build/app/outputs/flutter-apk/app-debug.apk
+          tools="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)"
+          "$tools/apksigner" verify "$apk"
+          "$tools/aapt" dump badging "$apk" > build/badging.txt
+          grep -F "package: name='com.tmtcio.app'" build/badging.txt
       - uses: actions/upload-artifact@v4
         with:
           name: TMT-CIO-debug

@@ -5,55 +5,86 @@ import 'package:tmt_cio/main.dart';
 import 'package:tmt_cio/market.dart';
 
 void main() {
-  test('PCR guards zero and OI matches strike totals', () {
-    expect(pcr(0, 10), '—');
-    expect(pcr(40, 50), '1.25');
+  test('previous close baseline, signed range and thresholds', () {
+    final f = sample(0, 75, 0, 14);
+    expect(f.near.length, 11);
+    expect(f.near[5].price, f.atm);
+    expect(f.dc, 52800);
+    expect(f.dp, 92400);
+    expect(f.score, closeTo(42.857142857, 1e-8));
+    expect(cio(0, 0), 0);
+    expect(cio(-5, 5), 200);
+    expect(cio(5, -5), -200);
+    expect(sentiment(19.99999), 'Neutral');
+    expect(sentiment(-20), 'Negative');
+    expect(sentiment(20), 'Positive');
     for (int i = 0; i < 3; i++) {
-      final rows = chain(i, 12);
-      expect(rows.length, 11);
-      expect(sum(rows, (r) => r.call), 11 * (830 + i * 178 + 48) * 100);
-      expect(sum(rows, (r) => r.put), 11 * (1010 - i * 86 + 84) * 100);
-      expect(prices(i).last, spots[i]);
+      for (int t = 0; t <= 75; t++) {
+        final frame = sample(i, t, 0, 14);
+        expect(frame.score.abs(), lessThanOrEqualTo(200));
+        expect(frame.ratio(true), isNotNull);
+      }
     }
   });
-  testWidgets('onboarding, markets, replay, alerts and preferences', (
-    tester,
-  ) async {
-    tester.view.physicalSize = const Size(390, 844);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
+  for (final w in [360, 393, 412, 800]) {
+    testWidgets('layout and navigation at $w dp', (t) async {
+      t.view.physicalSize = Size(w.toDouble(), w == 360 ? 740 : 880);
+      t.view.devicePixelRatio = 1;
+      t.view.padding = const FakeViewPadding(top: 24, bottom: 16);
+      addTearDown(t.view.reset);
+      SharedPreferences.setMockInitialValues({'ready': true});
+      final prefs = await SharedPreferences.getInstance();
+      await t.pumpWidget(Cio(prefs));
+      await t.pumpAndSettle();
+      Future<void> tap(String label) async {
+        await t.tap(find.text(label).first);
+        await t.pumpAndSettle();
+      }
+
+      expect(find.text('+42.86%'), findsOneWidget);
+      await tap('ALL');
+      await tap('NIFTY');
+      await t.tap(find.byTooltip('Dark theme'));
+      await t.pumpAndSettle();
+      expect(prefs.getInt('theme'), 2);
+      await tap('Chain');
+      await tap('Full chain');
+      await t.enterText(find.byType(TextField).first, '22450');
+      await t.pumpAndSettle();
+      expect(find.text('22,450'), findsOneWidget);
+      await tap('Replay');
+      await t.tap(find.byTooltip('Step forward'));
+      await t.pumpAndSettle();
+      expect(find.text('09:20 IST'), findsOneWidget);
+      await tap('Alerts');
+      await tap('Create');
+      await t.enterText(find.byType(TextFormField).last, '25000');
+      t.view.viewInsets = const FakeViewPadding(bottom: 280);
+      await t.pumpAndSettle();
+      await t.ensureVisible(find.text('Save alert'));
+      await tap('Save alert');
+      t.view.resetViewInsets();
+      await t.pumpAndSettle();
+      expect(prefs.getStringList('alerts2'), hasLength(1));
+      await tap('Settings');
+      await tap('System');
+      expect(prefs.getInt('theme'), 0);
+      await tap('Home');
+      await tap('Live Market');
+      expect(find.text('+42.86%'), findsOneWidget);
+    });
+  }
+  testWidgets('eight screens and persistence', (t) async {
     SharedPreferences.setMockInitialValues({});
     final prefs = await SharedPreferences.getInstance();
-    await tester.pumpWidget(Cio(prefs));
-    Future<void> tap(String title) async {
-      await tester.tap(find.text(title).first);
-      await tester.pumpAndSettle();
+    await t.pumpWidget(Cio(prefs));
+    await t.pumpAndSettle();
+    for (int i = 0; i < 7; i++) {
+      await t.tap(find.text('Next'));
+      await t.pumpAndSettle();
     }
-
-    await tap('Dark');
-    await tap('Continue');
-    await tap('BANKNIFTY');
-    await tap('Open dashboard');
+    await t.tap(find.text('Get Started'));
+    await t.pumpAndSettle();
     expect(prefs.getBool('ready'), true);
-    expect(find.text('38%'), findsOneWidget);
-    await tap('Chain');
-    await tap('Near the money only');
-    expect(tester.widget<DataTable>(find.byType(DataTable)).rows.length, 5);
-    expect(find.byType(DataTable), findsOneWidget);
-    await tap('Replay');
-    await tap('Play');
-    await tester.pump(const Duration(seconds: 1));
-    await tap('Pause');
-    expect(find.textContaining('09:45'), findsOneWidget);
-    await tap('Alerts');
-    await tester.enterText(find.byType(TextField).first, '48000');
-    await tap('Create alert');
-    expect(prefs.getStringList('rules'), ['BANKNIFTY ≥ 48000.0']);
-    await tap('Settings');
-    await tap('White');
-    expect(prefs.getInt('theme'), 1);
-    await tap('Home');
-    await tap('ALL');
-    expect(prefs.getInt('index'), 3);
   });
 }
