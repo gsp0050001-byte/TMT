@@ -1,9 +1,7 @@
 import 'dart:math';
-import 'dart:convert';
-import 'package:http/http.dart' as http;
 
 const symbols = ['NIFTY', 'BANKNIFTY', 'SENSEX', 'ALL'];
-const keys = ['NSE_INDEX|Nifty 50', 'NSE_INDEX|Nifty Bank', 'BSE_INDEX|SENSEX'];
+
 const metrics = [
   'OI',
   'Δ OI',
@@ -157,55 +155,28 @@ Frame sample(int i, int tick, int expiry, int day) {
   ]);
 }
 
-class Feed {
-  final String token;
-  Feed(this.token);
-  Future<List> get(String path, int i, [String? expiry]) async {
-    final res = await http
-        .get(
-          Uri.https('api.upstox.com', '/v2/$path', {
-            'instrument_key': keys[i],
-            if (expiry != null) 'expiry_date': expiry,
-          }),
-          headers: {
-            'Authorization': 'Bearer $token',
-            'Accept': 'application/json',
-          },
-        )
-        .timeout(const Duration(seconds: 10));
-    if (res.statusCode != 200) throw StateError('Request failed');
-    final data = jsonDecode(res.body)['data'];
-    return data is Map ? data.values.toList() : data as List;
-  }
-
-  Future<double> quote(int i) async =>
-      ((await get('market-quote/ltp', i)).first['last_price'] as num)
-          .toDouble();
-  Future<List<String>> contracts(int i) async {
-    final dates = (await get(
-      'option/contract',
-      i,
-    )).map((row) => row['expiry'] as String).toSet().toList()..sort();
-    return dates;
-  }
-
-  Future<Frame> chain(int i, String expiry) async {
-    final data = await get('option/chain', i, expiry);
-    final rows = [
-      for (final r in data)
-        Strike(
-          (r['strike_price'] as num).toInt(),
-          Side.api(r['call_options']),
-          Side.api(r['put_options']),
-        ),
-    ]..sort((a, b) => a.price.compareTo(b.price));
-    final f = Frame(
-      ist(),
-      (data.first['underlying_spot_price'] as num).toDouble(),
-      rows,
-    );
-    if (f.center < 5 || f.center + 5 >= rows.length)
-      throw StateError('Insufficient strikes');
-    return f;
-  }
+DateTime receipt(int ts) => DateTime.fromMillisecondsSinceEpoch(
+  ts,
+  isUtc: true,
+).add(const Duration(hours: 5, minutes: 30));
+Frame decodeFrame(Map data) {
+  final rows = [
+    for (final r in data['rows'])
+      Strike(
+        (r['strike_price'] as num).toInt(),
+        Side.api(r['call_options']),
+        Side.api(r['put_options']),
+      ),
+  ];
+  final frame = Frame(
+    receipt(data['ts']),
+    (data['spot'] as num).toDouble(),
+    rows,
+  );
+  if (rows.length < 11 ||
+      frame.center < 5 ||
+      frame.center + 5 >= rows.length ||
+      frame.spot <= 0)
+    throw const FormatException('Incomplete chain');
+  return frame;
 }

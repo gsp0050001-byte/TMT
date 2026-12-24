@@ -11,3 +11,9 @@
 **/GeneratedPluginRegistrant.java
 **/.idea/
 **/.kotlin/
+node_modules/
+*.sqlite*
+*.pem
+*service-account*.json
+*.p12
+*.key

@@ -1,7 +1,9 @@
 name: TMT CIO Android
 on:
   push:
-    paths: ['apps/android/**', '.github/workflows/android.yml']
+    paths: ['apps/android/**', 'backend/**', '.github/workflows/android.yml']
+  pull_request:
+    paths: ['apps/android/**', 'backend/**', '.github/workflows/android.yml']
   workflow_dispatch:
     inputs:
       release:
@@ -11,6 +13,18 @@ on:
 permissions:
   contents: read
 jobs:
+  backend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci --ignore-scripts
+      - run: npm test
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 50
@@ -27,7 +41,7 @@ jobs:
         with:
           flutter-version: '3.35.7'
           cache: true
-      - run: flutter pub get
+      - run: flutter pub get --enforce-lockfile
       - run: flutter analyze
       - run: flutter test --reporter expanded
       - name: Capture Flutter screens
@@ -41,6 +55,8 @@ jobs:
       - name: Configure optional services
         env:
           GOOGLE_SERVICES: ${{ secrets.GOOGLE_SERVICES_BASE64 }}
+          MARKET_ORIGIN: ${{ vars.MARKET_ORIGIN }}
+          AUTH_LINK_HOST: ${{ vars.AUTH_LINK_HOST }}
           SUPABASE_URL: ${{ vars.SUPABASE_URL }}
           SUPABASE_KEY: ${{ vars.SUPABASE_PUBLISHABLE_KEY }}
         run: |
@@ -49,7 +65,14 @@ jobs:
             echo "$GOOGLE_SERVICES" | base64 -d > android/app/google-services.json
             enabled=true
           fi
-          jq -n --arg url "$SUPABASE_URL" --arg key "$SUPABASE_KEY" --arg enabled "$enabled" '{SUPABASE_URL:$url,SUPABASE_KEY:$key,FIREBASE:$enabled}' > "$RUNNER_TEMP/defines.json"
+          redirect='com.tmtcio.app://auth-callback'
+          if [[ -n "$AUTH_LINK_HOST" ]]; then
+            [[ "$AUTH_LINK_HOST" =~ ^[a-zA-Z0-9.-]+$ ]]
+            redirect="https://$AUTH_LINK_HOST/auth-callback"
+            echo "AUTH_LINK_HOST=$AUTH_LINK_HOST" >> "$GITHUB_ENV"
+          fi
+          [[ "$SUPABASE_KEY" != sb_secret_* ]]
+          jq -n --arg market "$MARKET_ORIGIN" --arg redirect "$redirect" --arg url "$SUPABASE_URL" --arg key "$SUPABASE_KEY" --arg enabled "$enabled" '{MARKET_ORIGIN:$market,AUTH_REDIRECT:$redirect,SUPABASE_URL:$url,SUPABASE_KEY:$key,FIREBASE:$enabled}' > "$RUNNER_TEMP/defines.json"
       - run: flutter build apk --debug --dart-define-from-file="$RUNNER_TEMP/defines.json"
       - name: Validate debug package
         run: |
@@ -71,12 +94,17 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
         run: |
-          test -n "$KEYSTORE"
+          : "${KEYSTORE:?}" "${KEY_ALIAS:?}" "${KEY_PASSWORD:?}" "${STORE_PASSWORD:?}" "${AUTH_LINK_HOST:?}"
+          umask 077
+          trap 'rm -f "$RUNNER_TEMP/release.jks"' EXIT
           export KEYSTORE_PATH="$RUNNER_TEMP/release.jks"
           echo "$KEYSTORE" | base64 -d > "$KEYSTORE_PATH"
           for target in apk appbundle; do
-            flutter build "$target" --release --build-number="$GITHUB_RUN_NUMBER" --dart-define-from-file="$RUNNER_TEMP/defines.json"
+            flutter build "$target" --release --build-number="$((GITHUB_RUN_NUMBER+3))" --dart-define-from-file="$RUNNER_TEMP/defines.json"
           done
+          tools="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)"
+          "$tools/apksigner" verify build/app/outputs/flutter-apk/app-release.apk
+          jarsigner -verify build/app/outputs/bundle/release/app-release.aab
       - uses: actions/upload-artifact@v4
         if: inputs.release && github.ref == 'refs/heads/main'
         with:

@@ -66,6 +66,8 @@ extension Account on _CioState {
             ),
             TextButton(
               onPressed: () async {
+                if (pushConfigured && prefs.getBool('push') == true)
+                  await togglePush(false);
                 await db!.auth.signOut();
                 update(disconnect);
                 nav.currentState!.pop();
@@ -82,7 +84,7 @@ extension Account on _CioState {
     privacy ? 'Privacy policy' : 'Terms & conditions',
     (_) => text(
       privacy
-          ? 'Your preferences and alert history stay on this device. Signing in sends account and profile information to Supabase. Upstox receives your token for quotes and option chains. Flutter keeps the token in memory. Opting into Firebase sends a device registration token to Google.'
+          ? 'Your preferences and alert history stay on this device. Signing in sends account and profile information to Supabase. Your authenticated market server manages Upstox credentials and stores recordings, alert rules and history. Account preferences sync to Supabase. Opting into Firebase sends a device registration token to Google.'
           : 'This preview is for information and testing. Sample prices and illustrative Greeks are simulated. Verify all market data with your broker before making decisions. No orders are placed.',
       14,
       p.sub,
@@ -92,7 +94,10 @@ extension Account on _CioState {
   void account({bool recover = false}) {
     bool signup = false, hidden = true, busy = false;
     String address = email, password = '', message = '';
-    const redirect = 'com.tmtcio.app://auth-callback';
+    const redirect = String.fromEnvironment(
+      'AUTH_REDIRECT',
+      defaultValue: 'com.tmtcio.app://auth-callback',
+    );
     nav.currentState!.push(
       MaterialPageRoute(
         builder: (ctx) => StatefulBuilder(
@@ -257,7 +262,13 @@ extension Account on _CioState {
 
   Future<void> togglePush(bool v) async {
     try {
-      await notifications(v);
+      await notifications(
+        v,
+        onAlert: (s) {
+          note(s);
+          syncAlerts();
+        },
+      );
       await prefs.setBool('push', v);
       update(() {});
       note(v ? 'Market updates enabled' : 'Notifications off');
@@ -275,42 +286,63 @@ extension Account on _CioState {
     value: prefs.getBool('push') ?? false,
     onChanged: pushConfigured ? togglePush : null,
   );
-  void access() {
-    String token = '';
+
+  void access() async {
+    await serviceStatus();
+    if (!mounted) return;
     sheet(
       'Upstox market data',
       (_) => Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           text(
-            'Session-only token. Polls three indices every 15 seconds. Spot-only access cannot calculate CIO.',
-            13,
+            !configured
+                ? origin.isEmpty
+                      ? 'Market server not configured in this build.'
+                      : 'Sign in to use market data.'
+                : 'Service • $brokerStatus',
+            14,
             p.sub,
           ),
           gap,
-          if (feed == null)
-            TextField(
-              obscureText: true,
-              enableSuggestions: false,
-              autocorrect: false,
-              onChanged: (s) => token = s.trim(),
-              decoration: const InputDecoration(
-                labelText: 'Upstox access token',
-              ),
+          if (configured)
+            FilledButton(
+              onPressed: () {
+                nav.currentState!.pop();
+                if (feed != null) {
+                  update(disconnect);
+                } else {
+                  connect();
+                }
+              },
+              child: Text(feed == null ? 'Connect' : 'Stop receiving quotes'),
             ),
-          gap,
-          FilledButton(
-            onPressed: () {
-              if (feed == null && token.isEmpty) return;
-              nav.currentState!.pop();
-              if (feed != null) {
-                update(disconnect);
-              } else {
-                connect(token);
-              }
-            },
-            child: Text(feed == null ? 'Connect' : 'Disconnect'),
-          ),
+          if (admin) ...[
+            const Divider(),
+            text('Administrator • Upstox', 16),
+            gap,
+            text(
+              'Authorize the server in your browser. Broker secrets never enter this app.',
+              12,
+              p.sub,
+            ),
+            OutlinedButton(
+              onPressed: authorize,
+              child: const Text('Authorize or renew Upstox'),
+            ),
+            TextButton(
+              onPressed: () async {
+                try {
+                  await requestApi('/admin/disconnect', {});
+                  update(disconnect);
+                  nav.currentState!.pop();
+                } catch (_) {
+                  note('Server disconnect failed');
+                }
+              },
+              child: const Text('Disconnect server feed'),
+            ),
+          ],
         ],
       ),
     );
@@ -342,6 +374,7 @@ extension Account on _CioState {
       labels[current],
       () => options(title, labels, current, (v) {
         prefs.setInt(key, v);
+        persist();
         update(() => set(v));
       }),
     );
@@ -388,6 +421,7 @@ extension Account on _CioState {
               options('PCR scope', ['ATM ±5', 'Full chain'], full ? 1 : 0, (i) {
                 update(() => full = i == 1);
                 prefs.setBool('full', full);
+                persist();
               }),
         ),
         pref(
@@ -422,11 +456,11 @@ extension Account on _CioState {
         tile(
           Icons.info_outline,
           'About TMT CIO',
-          'Version 1.1.0',
+          'Version 1.2.0',
           () => sheet(
             'TMT CIO',
             (_) => text(
-              'Market Intelligence • Android 1.1.0\nCIO = 100 × (put Δ − call Δ) / max(|put Δ|, |call Δ|). Based on ATM ±5.',
+              'Market Intelligence • Android 1.2.0\nCIO = 100 × (put Δ − call Δ) / max(|put Δ|, |call Δ|). Based on ATM ±5.',
             ),
           ),
         ),

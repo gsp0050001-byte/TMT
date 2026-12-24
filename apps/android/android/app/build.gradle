@@ -17,6 +17,7 @@ android {
     kotlinOptions { jvmTarget = '17' }
     defaultConfig {
         applicationId 'com.tmtcio.app'
+        manifestPlaceholders['authLinkHost'] = System.getenv('AUTH_LINK_HOST') ?: 'auth.invalid'
         minSdk 24
         targetSdk 36
         versionCode flutter.versionCode

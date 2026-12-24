@@ -11,6 +11,8 @@ import 'design.dart';
 import 'chart.dart';
 import 'chain.dart';
 import 'welcome.dart';
+import 'package:url_launcher/url_launcher.dart';
+part 'connected.dart';
 part 'account.dart';
 part 'alerts.dart';
 
@@ -67,7 +69,15 @@ class _CioState extends State<Cio> {
   int get exp => replay ? replayExp : liveExp;
   int get first => index == 3 ? 0 : index;
   Timer? timer, poll;
-  Feed? feed;
+  Object? feed;
+  String? owner;
+  bool admin = false;
+  String brokerStatus = 'Offline', recordLabel = '', recordExpiry = '';
+  Timer? debounce;
+  List<Frame> recorded = [];
+  int syncId = 0;
+  bool get viewing => replay && recorded.isNotEmpty;
+
   final live = <int, List<Frame>>{},
       contracts = <int, List<String>>{},
       quotes = <int, List<Point>>{};
@@ -102,6 +112,7 @@ class _CioState extends State<Cio> {
                 ? prefs.getString('name') ?? 'Guest'
                 : 'Member'),
       );
+      unawaited(enterSession(event.session?.user.id));
       if (event.event == AuthChangeEvent.passwordRecovery)
         account(recover: true);
     });
@@ -109,6 +120,7 @@ class _CioState extends State<Cio> {
 
   @override
   void dispose() {
+    debounce?.cancel();
     authSub?.cancel();
     timer?.cancel();
     poll?.cancel();
@@ -124,9 +136,12 @@ class _CioState extends State<Cio> {
   void setTheme(int i) {
     update(() => theme = i);
     prefs.setInt('theme', i);
+    persist();
   }
 
   void go(int i) {
+    if (i == 3) syncAlerts();
+    if (i == 4) serviceStatus();
     update(() {
       tab = i;
       if (i == 2) replay = true;
@@ -134,6 +149,8 @@ class _CioState extends State<Cio> {
   }
 
   void disconnect() {
+    request++;
+    liveExp = min(1, liveExp);
     poll?.cancel();
     feed = null;
     contracts.clear();
@@ -143,10 +160,10 @@ class _CioState extends State<Cio> {
     loading = false;
   }
 
-  void connect(String token) {
+  void connect() {
     update(() {
       disconnect();
-      feed = Feed(token);
+      feed = Object();
       loading = true;
     });
     refresh();
@@ -158,42 +175,44 @@ class _CioState extends State<Cio> {
     final api = feed;
     if (api == null) return;
     final id = ++request;
-    await Future.wait(
-      List.generate(3, (i) async {
-        try {
-          final dates = contracts[i] ?? await api.contracts(i);
-          if (id != request || api != feed) return;
-          contracts[i] = dates;
-          final f = await api.chain(i, dates[min(liveExp, dates.length - 1)]);
-          if (id != request || api != feed) return;
+    try {
+      final response = await requestApi('/snapshot?rank=$liveExp');
+      if (id != request || api != feed) return;
+      brokerStatus = response['state'];
+      for (int i = 0; i < 3; i++) {
+        final item = response['items'][i];
+        contracts[i] = List<String>.from(item['dates']);
+        if (item['frame'] != null) {
+          final f = decodeFrame(item['frame']);
           final list = live[i] ??= [];
-          list.add(f);
+          if (list.isEmpty || list.last.stamp != f.stamp) list.add(f);
           if (list.length > 1500) list.removeAt(0);
           quotes.remove(i);
-          evaluate(i, f, f.spot);
-        } catch (_) {
-          try {
-            final price = await api.quote(i);
-            if (id != request || api != feed) return;
-            live.remove(i);
-            final q = quotes[i] ??= [];
-            q.add((date: ist(), v: price));
-            if (q.length > 1500) q.removeAt(0);
-            evaluate(i, null, price);
-          } catch (_) {
-            if (id == request && api == feed) {
-              live.remove(i);
-              quotes.remove(i);
-              contracts.remove(i);
-            }
+        } else {
+          live.remove(i);
+          final price = item['price'];
+          if (price == null) {
+            quotes.remove(i);
+            continue;
           }
+          final q = quotes[i] ??= [];
+          final ts = receipt(price['ts']);
+          if (q.isEmpty || q.last.date != ts)
+            q.add((date: ts, v: (price['spot'] as num).toDouble()));
+          if (q.length > 1500) q.removeAt(0);
         }
-      }),
-    );
-    if (api == feed && id == request) update(() => loading = false);
+      }
+    } catch (_) {
+      if (id == request) {
+        live.clear();
+        quotes.clear();
+        brokerStatus = 'Unavailable';
+      }
+    }
+    if (id == request) update(() => loading = false);
   }
 
-  bool get sampleMode => replay || feed == null;
+  bool get sampleMode => replay ? !viewing : feed == null;
   final cache = <(int, int, int, int), Frame>{};
   Frame fixture(int i, int k) => cache.putIfAbsent((
     i,
@@ -201,7 +220,9 @@ class _CioState extends State<Cio> {
     exp,
     dayForData,
   ), () => sample(i, k, exp, dayForData));
-  List<Frame> frames(int i) => sampleMode
+  List<Frame> frames(int i) => viewing
+      ? recorded.sublist(0, tick + 1)
+      : sampleMode
       ? [
           for (int k = replay ? start : 0; k <= (replay ? tick : 75); k++)
             fixture(i, k),
@@ -211,6 +232,7 @@ class _CioState extends State<Cio> {
   List<String> datesFor(int i) =>
       sampleMode ? expiries(i) : (contracts[i] ?? []);
   String expiry(int i) {
+    if (viewing) return recordExpiry;
     final list = datesFor(i);
     return list.isEmpty ? 'Unavailable' : list[min(exp, list.length - 1)];
   }
@@ -403,23 +425,29 @@ class _CioState extends State<Cio> {
     ),
   );
   Widget status() {
-    final stamp = sampleMode
+    final stamp = viewing
+        ? recorded[tick].stamp
+        : sampleMode
         ? sample(first, replay ? tick : 75, exp, dayForData).stamp
         : live[first]?.last.stamp ?? quotes[first]?.last.date;
-    final state = replay
+    final state = viewing
+        ? 'Recorded replay'
+        : replay
         ? 'Replay • Sample'
         : feed == null
         ? 'Sample • Offline'
         : loading
         ? 'Connecting'
         : stamp == null
-        ? 'Disconnected'
+        ? brokerStatus == 'authorization required'
+              ? 'Reauthorize'
+              : 'Disconnected'
         : ist().difference(stamp).inSeconds > 45
         ? 'Stale'
         : live[first] != null
         ? 'Upstox • Chain'
         : 'Upstox • Spot only';
-    final c = sampleMode
+    final c = (sampleMode || viewing)
         ? (p.dark ? const Color(0xffffa75f) : amber)
         : state.startsWith('Upstox')
         ? p.green
@@ -437,7 +465,11 @@ class _CioState extends State<Cio> {
         text(
           stamp == null
               ? 'No updates'
-              : '${sampleMode ? '14 Mar 2024'.replaceFirst('14', '$dayForData') : 'Received'}  ·  ${time(stamp)}:${two(stamp.second)} IST',
+              : '${viewing
+                    ? recordLabel
+                    : sampleMode
+                    ? '14 Mar 2024'.replaceFirst('14', '$dayForData')
+                    : 'Received'}  ·  ${time(stamp)}:${two(stamp.second)} IST',
           10,
           p.sub,
         ),
@@ -462,6 +494,7 @@ class _CioState extends State<Cio> {
           (index + 1) % 4,
           (i) => update(() {
             if (replay) {
+              if (viewing) clearRecording();
               replayIndex = (i + 3) % 4;
             } else {
               liveIndex = (i + 3) % 4;
@@ -477,7 +510,7 @@ class _CioState extends State<Cio> {
           pair(
             text(j == 1 ? 'Option chain' : 'Expiry', 13, p.sub),
             TextButton.icon(
-              onPressed: datesFor(index).isEmpty
+              onPressed: viewing || datesFor(index).isEmpty
                   ? null
                   : () => options(
                       'Select expiry',
@@ -502,7 +535,7 @@ class _CioState extends State<Cio> {
               text('Option data unavailable'),
               small,
               text(
-                'Check your Upstox token and data access in Settings.',
+                'Check the server connection and market access in Settings.',
                 12,
                 p.sub,
               ),
@@ -669,6 +702,7 @@ class _CioState extends State<Cio> {
                       (i) {
                         update(() => full = i == 1);
                         prefs.setBool('full', full);
+                        persist();
                       },
                     ),
                     child: Padding(
@@ -709,9 +743,17 @@ class _CioState extends State<Cio> {
       const Duration(seconds: 1),
       (_) => update(() {
         elapsed += speeds[speed];
-        if (elapsed >= 300) {
+        final interval = viewing && tick < stop
+            ? max(
+                1,
+                recorded[tick + 1].stamp
+                    .difference(recorded[tick].stamp)
+                    .inSeconds,
+              )
+            : 300;
+        if (elapsed >= interval) {
           tick = min(stop, tick + 1);
-          elapsed -= 300;
+          elapsed -= interval;
         }
         if (tick == stop) {
           elapsed = 0;
@@ -723,40 +765,51 @@ class _CioState extends State<Cio> {
 
   Widget controls() {
     final playing = timer?.isActive ?? false;
-    String stamp(int t) => time(sample(first, t, exp, day).stamp);
+    String stamp(int t) =>
+        time(viewing ? recorded[t].stamp : sample(first, t, exp, day).stamp);
     return panel([
       pair(
-        tag('REPLAY MODE', amber),
+        tag(viewing ? 'RECORDED' : 'SAMPLE REPLAY', amber),
         TextButton(
-          onPressed: () => options(
-            'Historical date • sample coverage',
-            [for (final d in dates) '$d March 2024'],
-            dates.indexOf(day),
-            (i) => update(() {
-              day = dates[i];
-              tick = start;
-            }),
-          ),
-          child: text('$day Mar 2024'),
+          onPressed: viewing
+              ? browseRecords
+              : () => options(
+                  'Historical date • sample coverage',
+                  [for (final d in dates) '$d March 2024'],
+                  dates.indexOf(day),
+                  (i) => update(() {
+                    day = dates[i];
+                    tick = start;
+                  }),
+                ),
+          child: text(viewing ? recordLabel : '$day Mar 2024'),
         ),
       ),
-      segments(
-        ['Full session', 'Morning', 'Afternoon'],
-        session,
-        (i) => update(() {
-          session = i;
-          start = i == 2 ? 33 : 0;
-          stop = i == 1 ? 33 : 75;
-          tick = start;
-          elapsed = 0;
-          timer?.cancel();
-        }),
-      ),
+      if (configured)
+        TextButton(
+          onPressed: viewing ? () => update(clearRecording) : browseRecords,
+          child: Text(
+            viewing ? 'Return to sample sessions' : 'Browse recordings',
+          ),
+        ),
+      if (!viewing)
+        segments(
+          ['Full session', 'Morning', 'Afternoon'],
+          session,
+          (i) => update(() {
+            session = i;
+            start = i == 2 ? 33 : 0;
+            stop = i == 1 ? 33 : 75;
+            tick = start;
+            elapsed = 0;
+            timer?.cancel();
+          }),
+        ),
       gap,
       pair(
         text(
           playing
-              ? '${time(fixture(first, tick).stamp.add(Duration(seconds: elapsed)))}:${two(elapsed % 60)} IST'
+              ? '${time((viewing ? recorded[tick].stamp : fixture(first, tick).stamp).add(Duration(seconds: elapsed)))}:${two(elapsed % 60)} IST'
               : '${stamp(tick)} IST',
           18,
         ),
@@ -817,7 +870,13 @@ class _CioState extends State<Cio> {
           ),
         ],
       ),
-      text('3 sample sessions  •  5 min per frame', 11, p.sub),
+      text(
+        viewing
+            ? 'Recorded snapshots • actual receipt intervals'
+            : '3 sample sessions  •  5 min per frame',
+        11,
+        p.sub,
+      ),
     ]);
   }
 
@@ -828,5 +887,6 @@ class _CioState extends State<Cio> {
           if (timer?.isActive == true) play();
         });
         prefs.setInt('speed', i);
+        persist();
       });
 }

@@ -13,33 +13,9 @@ extension Alerts on _CioState {
   String describe(Map r) =>
       "${symbols[r['i']]}  ·  ${conditions[r['type']]}${r['type'] == 5 ? '' : " ${r['above'] ? '≥' : '≤'} ${r['value']}"}";
   void saveRules() {
-    prefs.setStringList('alerts2', rules);
+    prefs.setStringList(owner == null ? 'alerts2' : 'alerts-$owner', rules);
+    syncAlerts(write: true);
     update(() {});
-  }
-
-  void evaluate(int i, Frame? f, double spot) {
-    for (int n = 0; n < rules.length; n++) {
-      final r = jsonDecode(rules[n]);
-      if (r['i'] != i || !r['on']) continue;
-      final k = r['type'],
-          v = <num?>[spot, f?.score, f?.ratio(full), f?.dc, f?.dp, f?.atm][k];
-      if (v == null) continue;
-      final old = previous[rules[n]];
-      previous[rules[n]] = v.toDouble();
-      if (k == 5
-          ? old != null && old != v
-          : (r['above'] ? v >= r['value'] : v <= r['value'])) {
-        final entry =
-            '${describe(r)}  •  ${fmt(v, 2)}\n${ist().toString().substring(0, 19)} IST';
-        history.insert(0, entry);
-        prefs.setStringList('history', history);
-        r['on'] = false;
-        r['hit'] = true;
-        rules[n] = jsonEncode(r);
-        saveRules();
-        note(entry);
-      }
-    }
   }
 
   void edit([int? n]) {
@@ -156,7 +132,7 @@ extension Alerts on _CioState {
           ),
           gap,
           text(
-            'Rules run in the foreground on connected Upstox data. Samples and replay never trigger alerts.',
+            'Background rules require a connected server and sign-in. Samples and replay never trigger alerts.',
             13,
             p.sub,
           ),
@@ -181,9 +157,9 @@ extension Alerts on _CioState {
     pair(
       text(
         r['on']
-            ? feed == null
+            ? !configured
                   ? 'Waiting for Upstox'
-                  : 'Monitoring connected feeds'
+                  : 'Enabled • Check server status'
             : r['hit'] == true
             ? 'Triggered'
             : 'Paused',

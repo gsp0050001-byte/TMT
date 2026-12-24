@@ -1,0 +1,6 @@
+*
+!package.json
+!package-lock.json
+!start.mjs
+!server.mjs
+!market.mjs

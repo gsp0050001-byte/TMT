@@ -1,7 +1,7 @@
 name: tmt_cio
 description: Native TMT CIO for Android
 publish_to: none
-version: 1.1.0+2
+version: 1.2.0+3
 environment:
   sdk: '>=3.9.0 <4.0.0'
 dependencies:
@@ -14,6 +14,7 @@ dependencies:
   firebase_core: 4.2.0
   firebase_messaging: 16.0.3
   http: ^1.5.0
+  url_launcher: 6.3.2
 dev_dependencies:
   flutter_test:
     sdk: flutter
