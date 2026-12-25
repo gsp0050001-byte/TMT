@@ -6,7 +6,8 @@ import 'design.dart';
 class PremiumCard extends StatelessWidget {
   final String name;
   final Frame? frame;
-  const PremiumCard(this.name, this.frame, {super.key});
+  final bool compact;
+  const PremiumCard(this.name, this.frame, {super.key, this.compact = false});
 
   @override
   Widget build(BuildContext context) {
@@ -17,6 +18,28 @@ class PremiumCard extends StatelessWidget {
         : d > 0
         ? p.green
         : p.red;
+    if (compact) {
+      Widget line(String value, double size, Color color) =>
+          Center(child: fit(text(value, size, color)));
+      String amount(double? v) =>
+          v == null ? 'Data Unavailable' : '₹${fmt(v, 2)}';
+      return panel([
+        line(name, 13, p.ink),
+        small,
+        line(f == null ? 'ATM —' : 'ATM  ${fmt(f.atm)}', 12, p.blue),
+        gap,
+        line('Current premium', 11, p.sub),
+        line(amount(f?.currentPremium), 15, p.ink),
+        small,
+        line('Opening premium', 11, p.sub),
+        line(amount(f?.openPremium), 15, p.ink),
+        Divider(color: p.line, height: 18),
+        line('Decay since open', 12, p.sub),
+        small,
+        line(d == null ? 'Data Unavailable' : '${signed(d, 2)} pts', 16, tone),
+        line(d == null ? '—' : '${signed(f!.decayPercent!, 2)}%', 14, tone),
+      ], pad: 10);
+    }
     Widget price(String title, double? value) => Expanded(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,

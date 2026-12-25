@@ -906,10 +906,21 @@ class _CioState extends State<Cio> {
             noRecords()
           else if (index == 3) ...[
             gap,
-            for (int i = 0; i < 2; i++) ...[
-              overview(i),
-              if (!sampleMode) ...insights(i),
-            ],
+            if (j == 0) ...[
+              comparisonRow(indexSummary),
+              if (!sampleMode)
+                comparisonRow(
+                  (i) => PremiumCard(
+                    symbols[i],
+                    frames(i).lastOrNull,
+                    compact: true,
+                  ),
+                ),
+            ] else
+              for (int i = 0; i < 2; i++) ...[
+                overview(i),
+                if (!sampleMode) ...insights(i),
+              ],
           ] else ...[
             pair(
               text('Expiry', 13, p.sub),
@@ -1039,6 +1050,74 @@ class _CioState extends State<Cio> {
           ),
         ]),
     ];
+  }
+
+  Widget comparisonRow(Widget Function(int) buildCard) => Row(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Expanded(child: buildCard(0)),
+      space,
+      Expanded(child: buildCard(1)),
+    ],
+  );
+
+  Widget indexSummary(int i) {
+    final history = frames(i);
+    final f = history.lastOrNull;
+    final quote = showQuotes ? quotes[i]?.lastOrNull?.v : null;
+    final spot = quote ?? f?.spot;
+    return InkWell(
+      onTap: () => update(() => pickIndex(i)),
+      child: panel([
+        Center(child: fit(text(symbols[i], 14, p.ink, FontWeight.w800))),
+        small,
+        Center(child: fit(text(spot == null ? '—' : '₹${fmt(spot, 2)}', 17))),
+        gap,
+        LayoutBuilder(
+          builder: (_, box) {
+            final size = min(130.0, box.maxWidth);
+            return Center(
+              child: SizedBox.square(
+                dimension: size,
+                child: f == null
+                    ? Center(child: fit(text('Data Unavailable', 12, p.sub)))
+                    : ring(f, size),
+              ),
+            );
+          },
+        ),
+        small,
+        Center(
+          child: fit(
+            text(
+              f == null ? '—' : sentiment(f.score).toUpperCase(),
+              12,
+              f == null ? p.sub : p.mood(f.score),
+              FontWeight.w800,
+            ),
+          ),
+        ),
+        small,
+        Center(
+          child: fit(
+            text(
+              "PCR  ${f?.ratio(full)?.toStringAsFixed(2) ?? '—'}",
+              12,
+              p.blue,
+            ),
+          ),
+        ),
+        SizedBox(
+          height: 34,
+          child: f == null
+              ? null
+              : Series(
+                  quote != null ? quotes[i]! : points(history),
+                  spark: true,
+                ),
+        ),
+      ], pad: 10),
+    );
   }
 
   Widget overview(int i) {

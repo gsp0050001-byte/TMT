@@ -139,6 +139,18 @@ void main() {
       calendar.onDateChanged(past);
       await t.pumpAndSettle();
       expect(find.text('Historical Data'), findsOneWidget);
+      await tap(find.text('ALL'));
+      final cards = find.byType(PremiumCard);
+      final list = find.byType(Scrollable).first;
+      final position = t.state<ScrollableState>(list).position;
+      position.jumpTo(position.maxScrollExtent);
+      await t.pumpAndSettle();
+      expect(cards, findsNWidgets(2));
+      expect(t.getTopLeft(cards.first).dy, t.getTopLeft(cards.last).dy);
+      expect(find.byType(InterestChart), findsNothing);
+      position.jumpTo(0);
+      await t.pumpAndSettle();
+      await tap(find.text('NIFTY'));
       await tap(find.text('Chain'));
       expect(find.text(dayKey(past)), findsOneWidget);
       expect(find.text('BANKNIFTY'), findsOneWidget);
