@@ -5,3 +5,5 @@
 !server.mjs
 !market.mjs
 !stream.mjs
+!vault.mjs
+!store-token.mjs

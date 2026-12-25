@@ -1,0 +1,62 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
+import { randomBytes } from "node:crypto";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { spawnSync } from "node:child_process";
+import { tokenVault } from "./vault.mjs";
+import { create } from "./server.mjs";
+import { Broker } from "./market.mjs";
+
+test("vault rejects wrong keys, changed broker identity and modified ciphertext", () => {
+  const db = new DatabaseSync(":memory:");
+  const env = { UPSTOX_VAULT_KEY: randomBytes(32).toString("hex") };
+  assert.throws(()=>tokenVault(db,{}));
+  const vault = tokenVault(db,env);
+  vault.save("first");
+  vault.save("second");
+  assert.equal(vault.load(),"second");
+  assert.throws(()=>tokenVault(db,{...env,UPSTOX_USER_ID:"another"}).load());
+  assert.throws(()=>tokenVault(db,{UPSTOX_VAULT_KEY:"0".repeat(64)}).load());
+  db.exec("UPDATE broker_session SET ciphertext=zeroblob(6)");
+  assert.throws(()=>vault.load());
+  db.close();
+});
+
+test("private import survives restart and is cleared on 401 and admin disconnect", async t => {
+  const dir=mkdtempSync(join(tmpdir(),"tmt-test-"));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const env={DB_PATH:join(dir,"test.sqlite"),ADMIN_IDS:"admin",UPSTOX_VAULT_KEY:randomBytes(32).toString("hex")};
+  const token=randomBytes(32).toString("hex");
+  const insert=()=>{
+    const result=spawnSync(process.execPath,["store-token.mjs"],{env,input:token,encoding:"utf8"});
+    assert.equal(result.status,0);
+    assert.ok(!(result.stdout+result.stderr).includes(token));
+    assert.ok(!readFileSync(env.DB_PATH).includes(token));
+  };
+  t.mock.method(Broker.prototype,"start",async()=>{});
+  insert();
+  let app=create(env);
+  assert.equal(app.broker.token,token);
+  app.close();
+  app=create(env);
+  assert.equal(app.broker.token,token);
+  const stub=t.mock.method(global,"fetch",async()=>new Response("",{status:401}));
+  await assert.rejects(app.broker.get("test"));
+  stub.mock.restore();
+  app.close();
+  app=create(env);
+  assert.equal(app.broker.token,undefined);
+  app.close();
+  insert();
+  app=create(env,async()=>"admin");
+  await new Promise(done=>app.server.listen(0,"127.0.0.1",done));
+  const res=await fetch("http://127.0.0.1:"+app.server.address().port+"/admin/disconnect",{method:"POST"});
+  assert.equal(res.status,200);
+  app.close();
+  app=create(env);
+  assert.equal(app.broker.token,undefined);
+  app.close();
+});

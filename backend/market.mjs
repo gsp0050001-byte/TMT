@@ -92,7 +92,8 @@ export function validRule(r) {
   );
 }
 export class Broker {
-  constructor(save) {
+  constructor(save, onUnauthorized) {
+    this.onUnauthorized = onUnauthorized;
     this.save = save;
     this.reset();
   }
@@ -124,7 +125,10 @@ export class Broker {
         redirect: "error",
       },
     );
-    if (res.status === 401 && this.token === token) this.reset();
+    if (res.status === 401 && this.token === token) {
+      this.reset();
+      this.onUnauthorized?.();
+    }
     if (!res.ok || this.token !== token) throw Error("upstream unavailable");
     return (await res.json()).data;
   }

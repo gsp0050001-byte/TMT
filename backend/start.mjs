@@ -1,7 +1,7 @@
 import { create } from "./server.mjs";
 process.umask(0o077);
 const standalone = !process.env.SUPABASE_URL;
-if (standalone && (!process.env.UPSTOX_ACCESS_TOKEN ||
+if (standalone && (!(process.env.UPSTOX_ACCESS_TOKEN || process.env.UPSTOX_VAULT_KEY) ||
     !/^[a-f0-9]{64}(,[a-f0-9]{64})*$/.test(process.env.MARKET_DEVICE_HASHES || "")))
   throw Error("Set a server access token and device hashes or configure the admin service");
 if (!standalone) {
@@ -16,6 +16,8 @@ if (!standalone) {
     if (new URL(process.env[k]).protocol !== "https:")
       throw Error("HTTPS required");
 }
+if (process.env.UPSTOX_VAULT_KEY && process.env.UPSTOX_ACCESS_TOKEN)
+  throw Error("Remove UPSTOX_ACCESS_TOKEN when using encrypted storage");
 const app = create(process.env);
 if (process.env.UPSTOX_ACCESS_TOKEN) app.broker.reset(process.env.UPSTOX_ACCESS_TOKEN);
 setInterval(() => app.broker.collect(), 15000);

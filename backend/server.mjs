@@ -1,3 +1,4 @@
+import { tokenVault } from "./vault.mjs";
 import { allowed, stream } from "./stream.mjs";
 import { createServer } from "node:http";
 import { DatabaseSync } from "node:sqlite";
@@ -138,7 +139,10 @@ export function create(env, identity, sendPush) {
       throw e;
     }
   }
-  const broker = new Broker(save);
+  const vault = env.UPSTOX_VAULT_KEY ? tokenVault(db, env) : null;
+  const broker = new Broker(save, () => vault?.clear());
+  const savedToken = vault?.load();
+  if (savedToken) broker.reset(savedToken);
   async function user(token) {
     if (!token || !env.SUPABASE_URL || token.startsWith("Bearer tmt_")) return;
     const res = await fetch(env.SUPABASE_URL + "/auth/v1/user", {
@@ -194,6 +198,7 @@ export function create(env, identity, sendPush) {
           data.user_id !== env.UPSTOX_USER_ID
         )
           return reply("Broker account mismatch or token exchange failed", 403);
+        vault?.save(data.access_token);
         broker.reset(data.access_token);
         return reply("Upstox connected. Return to TMT CIO.");
       }
@@ -250,6 +255,7 @@ export function create(env, identity, sendPush) {
       }
       if (path === "/admin/disconnect" && post) {
         states.clear();
+        vault?.clear();
         broker.reset();
         return reply({ ok: true });
       }
