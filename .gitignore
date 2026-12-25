@@ -17,3 +17,6 @@ node_modules/
 *service-account*.json
 *.p12
 *.key
+
+private.json
+vps/windows/node/
