@@ -1,0 +1,33 @@
+name: tmt-cio
+services:
+  api:
+    build: ../backend
+    restart: unless-stopped
+    env_file: .env.private
+    volumes:
+      - market:/data
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3001/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 4
+  https:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      TMT_HOST: ${TMT_HOST:?Run setup.sh first}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - certificates:/data
+    depends_on:
+      api:
+        condition: service_healthy
+volumes:
+  market:
+  certificates:

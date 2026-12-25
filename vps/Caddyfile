@@ -1,0 +1,14 @@
+{$TMT_HOST} {
+    @feed {
+        path /health /live
+        method GET
+    }
+    handle @feed {
+        reverse_proxy api:3001 {
+            flush_interval -1
+        }
+    }
+    handle {
+        respond 404
+    }
+}
