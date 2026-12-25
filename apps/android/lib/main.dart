@@ -869,7 +869,7 @@ class _CioState extends State<Cio> {
   }
 
   Widget page(int j) {
-    if (j < 3 && j != tab) return const SizedBox.shrink();
+    if (j != tab) return const SizedBox.shrink();
     final data = frames(first);
     final list = <Widget>[
       if (j < 3) ...[

@@ -2,6 +2,7 @@ import 'dart:math';
 import 'package:flutter/material.dart';
 import 'market.dart';
 import 'design.dart';
+import 'chart_gestures.dart';
 
 class PremiumCard extends StatelessWidget {
   final String name;
@@ -188,23 +189,25 @@ class _InterestChartState extends State<InterestChart> {
                   pan = 0;
                   strike = null;
                 }),
-                onScaleStart: (e) {
-                  initial = zoom;
-                  anchor =
-                      (pan + (e.localFocalPoint.dx - _Bars.axis) / width) /
-                      zoom;
-                },
-                onScaleUpdate: (e) => setState(() {
-                  zoom = (initial * e.scale).clamp(1.0, 5.0);
-                  pan =
-                      (anchor * zoom -
-                              (e.localFocalPoint.dx - _Bars.axis) / width)
-                          .clamp(0.0, zoom - 1);
-                  strike = null;
-                }),
-                child: CustomPaint(
-                  size: Size.infinite,
-                  painter: _Bars(f, p, step, offset, strike),
+                child: scrollablePlot(
+                  onScaleStart: (e) {
+                    initial = zoom;
+                    anchor =
+                        (pan + (e.localFocalPoint.dx - _Bars.axis) / width) /
+                        zoom;
+                  },
+                  onScaleUpdate: (e) => setState(() {
+                    zoom = (initial * e.scale).clamp(1.0, 5.0);
+                    pan =
+                        (anchor * zoom -
+                                (e.localFocalPoint.dx - _Bars.axis) / width)
+                            .clamp(0.0, zoom - 1);
+                    strike = null;
+                  }),
+                  child: CustomPaint(
+                    size: Size.infinite,
+                    painter: _Bars(f, p, step, offset, strike),
+                  ),
                 ),
               );
             },

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tmt_cio/market.dart';
 import 'package:tmt_cio/design.dart';
+import 'package:tmt_cio/chart.dart';
 import 'package:tmt_cio/interest.dart';
 import 'package:tmt_cio/trading_day.dart';
 
@@ -65,6 +66,48 @@ void main() {
       );
     }
   });
+  testWidgets(
+    'vertical swipes across all three plots scroll the dashboard both ways',
+    (t) async {
+      final frames = session.data[0]!;
+      final data = [for (final f in frames) (date: f.stamp, v: f.spot)];
+      for (final chart in [
+        InterestChart(frames.first, 'NIFTY'),
+        Series(data),
+        Series(data, momentum: true),
+      ]) {
+        final controller = ScrollController();
+        await t.pumpWidget(
+          MaterialApp(
+            theme: style(false),
+            home: Scaffold(
+              body: ListView(
+                controller: controller,
+                children: [chart, const SizedBox(height: 1000)],
+              ),
+            ),
+          ),
+        );
+        await t.pumpAndSettle();
+        final plot = find
+            .descendant(
+              of: find.byWidget(chart),
+              matching: find.byType(CustomPaint),
+            )
+            .last;
+        final point = t.getCenter(plot);
+        await t.dragFrom(point, const Offset(6, -90));
+        await t.pumpAndSettle();
+        final moved = controller.offset;
+        expect(moved, greaterThan(40));
+        await t.dragFrom(t.getCenter(plot), const Offset(-6, 80));
+        await t.pumpAndSettle();
+        expect(controller.offset, lessThan(moved - 25));
+        await t.pumpWidget(const SizedBox());
+        controller.dispose();
+      }
+    },
+  );
   testWidgets('compact and landscape OI tooltip, zoom and missing premium', (
     t,
   ) async {

@@ -1,6 +1,7 @@
 import 'dart:math';
 import 'package:flutter/material.dart';
 import 'design.dart';
+import 'chart_gestures.dart';
 import 'market.dart';
 
 typedef Point = ({DateTime date, double v});
@@ -71,7 +72,7 @@ class _GraphState extends State<_Graph> {
       builder: (context, box) {
         final w = box.maxWidth;
         return GestureDetector(
-          onTapDown: s ? null : (d) => setState(() => focus = d.localPosition),
+          onTapUp: s ? null : (d) => setState(() => focus = d.localPosition),
           onDoubleTap: s
               ? null
               : () => setState(() {
@@ -79,27 +80,35 @@ class _GraphState extends State<_Graph> {
                   pan = 0;
                   focus = null;
                 }),
+          onLongPressStart: s
+              ? null
+              : (d) => setState(() => focus = d.localPosition),
           onLongPressMoveUpdate: s
               ? null
               : (d) => setState(() => focus = d.localPosition),
-          onScaleStart: s
-              ? null
-              : (d) {
-                  start = scale;
-                },
-          onScaleUpdate: s
-              ? null
-              : (d) => setState(() {
-                  focus = null;
-                  zoom = (start * d.scale).clamp(1.0, max(1.0, all.length / 4));
-                  pan = (pan + d.focalPointDelta.dx * count / w).clamp(
-                    0.0,
-                    (all.length - count).toDouble(),
-                  );
-                }),
-          child: CustomPaint(
-            size: Size(w, box.maxHeight),
-            painter: Trace(rows, p, m, s, drawCandles, average, focus),
+          child: scrollablePlot(
+            onScaleStart: s
+                ? null
+                : (d) {
+                    start = scale;
+                  },
+            onScaleUpdate: s
+                ? null
+                : (d) => setState(() {
+                    focus = null;
+                    zoom = (start * d.scale).clamp(
+                      1.0,
+                      max(1.0, all.length / 4),
+                    );
+                    pan = (pan + d.focalPointDelta.dx * count / w).clamp(
+                      0.0,
+                      (all.length - count).toDouble(),
+                    );
+                  }),
+            child: CustomPaint(
+              size: Size(w, box.maxHeight),
+              painter: Trace(rows, p, m, s, drawCandles, average, focus),
+            ),
           ),
         );
       },
@@ -729,5 +738,22 @@ class Trace extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(Trace oldDelegate) => true;
+  bool shouldRepaint(Trace old) {
+    if (old.p.dark != p.dark ||
+        old.m != m ||
+        old.s != s ||
+        old.candles != candles ||
+        old.avg != avg ||
+        old.focus != focus ||
+        old.rows.length != rows.length)
+      return true;
+    for (var i = 0; i < rows.length; i++) {
+      final a = rows[i], b = old.rows[i];
+      if (a.length != b.length) return true;
+      for (var j = 0; j < a.length; j++) {
+        if (a[j] != b[j]) return true;
+      }
+    }
+    return false;
+  }
 }
