@@ -10,7 +10,7 @@ test('live check requires two adjacent real slots and matching replay per index'
  const live={state:'connected',items:[]}, archive={day,items:[]};
  const option={market_data:{oi:100,prev_oi:90}};
  const rows=Array.from({length:11},(_,j)=>({strike_price:100+j,call_options:option,put_options:option}));
- for(let i=0;i<3;i++){
+ for(let i=0;i<2;i++){
    const frames=[];
    live.items.push({dates:[expiry],price:{ts:now},frame:{ts:now,expiry}});
    archive.items.push({dates:[expiry],frames});
@@ -21,10 +21,10 @@ test('live check requires two adjacent real slots and matching replay per index'
    }
  }
  const run=()=>verify(db,live,archive,now).map(c=>c.status);
- assert.deepEqual(run(),['PASS','PASS','PASS']);
+ assert.deepEqual(run(),['PASS','PASS']);
  archive.items[0].frames[0][1]++;
  db.exec('delete from frames where i=1');
- live.items[2].price=null;
+
  assert.ok(run().every(x=>x!=='PASS'));
  db.close();
 });

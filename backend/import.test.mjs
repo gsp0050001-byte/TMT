@@ -21,9 +21,10 @@ test('archive skips missing puts and out of session bars, preserves slots and se
  writeFileSync('private.json',JSON.stringify(config));
  tokenVault(db,config).save('fixture');
  global.fetch=async url=>{
+  assert.ok(!url.includes('SENSEX'));
   const contracts=[];
   for(let k=500;k<=1500;k+=50)for(const side of ['CE','PE'])
-   contracts.push({strike_price:k,instrument_type:side,expiry:url.includes('SENSEX')?'2026-12-31':'2026-12-29',instrument_key:k+side});
+   contracts.push({strike_price:k,instrument_type:side,expiry:'2026-12-29',instrument_key:k+side});
   const candles=url.includes('days/1')?[['2026-12-23',0,0,0,0,0,9]]:
    ['09:10','09:15','09:20','15:30'].filter(x=>x!=='09:20'||!url.includes('1000PE')).map(x=>['2026-12-24T'+x+':00+05:30',0,0,0,1000,0,10]);
   return Response.json({data:url.includes('contract')?contracts:{candles}});
@@ -33,7 +34,7 @@ test('archive skips missing puts and out of session bars, preserves slots and se
  process.argv.push('--save');
  for(let n=0;n<2;n++){
   await import('./TMT-Import.mjs?'+n);
-  assert.equal(db.prepare('select count(*) n from frames').get().n,3);
+  assert.equal(db.prepare('select count(*) n from frames').get().n,2);
  }
  process.argv.pop();
  await new Promise(ok=>app.server.listen(0,'127.0.0.1',ok));

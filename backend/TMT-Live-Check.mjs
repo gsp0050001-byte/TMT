@@ -23,7 +23,7 @@ async function get(query){
 
 export function verify(db,live,archive,now){
   const day=dateIST(now), slot=Math.floor(now/interval);
-  return ['NIFTY','BANKNIFTY','SENSEX'].map((name,i)=>{
+  return ['NIFTY','BANKNIFTY'].map((name,i)=>{
     const item=live.items[i],expiry=item?.dates?.[0];
     const outcome=status=>({name,expiry,status});
     if(live.state!=='connected') return outcome('Feed: '+live.state);

@@ -8,7 +8,7 @@ import { GoogleAuth } from "google-auth-library";
 import { Broker, indices, metrics, validRule, tripped, dateIST } from "./market.mjs";
 
 const json = JSON.stringify;
-const names = ["NIFTY", "BANKNIFTY", "SENSEX"];
+const names = ["NIFTY", "BANKNIFTY"];
 const fields = ["spot", "CIO", "PCR", "call OI change", "put OI change", "ATM"];
 export function create(env, identity, sendPush) {
   const db = new DatabaseSync(env.DB_PATH || "tmt.sqlite");
@@ -83,6 +83,7 @@ export function create(env, identity, sendPush) {
   }
   function save(frame, rank) {
     const { i, expiry, ts, rows, spot } = frame;
+    if (!indices[i]) return;
     const day = dateIST(ts);
     const readings = [metrics(rows, spot), metrics(rows, spot, true)];
     db.exec("BEGIN IMMEDIATE");
@@ -170,7 +171,7 @@ export function create(env, identity, sendPush) {
       if (!Array.isArray(result.data)) return false;
       const closed = result.data.some(item => item.date === day &&
         item.holiday_type === "TRADING_HOLIDAY" &&
-        ["NSE","BSE"].every(x => item.closed_exchanges?.includes(x)));
+        item.closed_exchanges?.includes("NSE"));
       if (holidays.size >= 365) holidays.clear();
       holidays.set(day,closed);
       return closed;
@@ -209,7 +210,6 @@ export function create(env, identity, sendPush) {
     let rows=[]; try {rows=await job;return rows;} catch {return [];}
     finally {pendingBars.delete(key);if(retryAfter.size>=24)retryAfter.clear(); retryAfter.set(key,{until:Date.now()+60000,rows});}
   }
-  const scopeSize = q => q.get("scope") === "nse" ? 2 : names.length;
   async function session(q, reply) {
     const requested = q.get("day"), today = dateIST(Date.now());
     if (!/^\d{4}-\d{2}-\d{2}$/.test(requested) || requested > today ||
@@ -217,10 +217,10 @@ export function create(env, identity, sendPush) {
       return reply("Invalid trading date", 400);
     let day = requested;
     if (requested === today && q.get("latest") === "1")
-      day = db.prepare("select max(day) as day from frames where day<=? and i<?").get(today,scopeSize(q)).day || today;
+      day = db.prepare("select max(day) as day from frames where day<=? and i<?").get(today,indices.length).day || today;
     const rank = q.get("rank") === "1" ? 1 : 0;
     const items = [];
-    for (let i=0;i<scopeSize(q);i++) {
+    for (let i=0;i<indices.length;i++) {
       const dates = db.prepare("select distinct expiry from frames where day=? and i=? order by expiry")
         .all(day,i).map(r=>r.expiry);
       const expiry = dates[rank];
@@ -320,7 +320,7 @@ export function create(env, identity, sendPush) {
           if (env.DEVICE_HISTORY !== "enabled") return reply("Recordings disabled",403);
           return await session(q,reply);
         }
-        return stream(res, broker, q.get("rank") === "1" ? 1 : 0, scopeSize(q));
+        return stream(res, broker, q.get("rank") === "1" ? 1 : 0);
       }
       const uid = await (identity || user)(req.headers.authorization);
       if (!uid) return reply("Sign in required", 401);
@@ -440,7 +440,7 @@ export function create(env, identity, sendPush) {
         const rank = q.get("rank") === "1" ? 1 : 0;
         return reply({
           state: broker.state,
-          items: names.slice(0,scopeSize(q)).map((_, i) => {
+          items: names.map((_, i) => {
             const dates = broker.expiries[i] || [],
               price = broker.prices[i],
               frame =

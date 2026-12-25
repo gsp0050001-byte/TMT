@@ -5,7 +5,6 @@ import WebSocket from "ws";
 export const indices = [
   "NSE_INDEX|Nifty 50",
   "NSE_INDEX|Nifty Bank",
-  "BSE_INDEX|SENSEX",
 ];
 // Only the fields used here, matched against https://assets.upstox.com/feed/market-data-feed/v3/MarketDataFeed.proto
 export const packet = protobuf
@@ -199,7 +198,7 @@ export class Broker {
     if (p.marketInfo) {
       this.open = p.marketInfo.segmentStatus;
       for (let i=0; i<indices.length; i++) {
-        if (this.open[i === 2 ? "BSE_INDEX" : "NSE_INDEX"] !== 2) {
+        if (this.open.NSE_INDEX !== 2) {
           delete this.prices[i];
           for (const date of this.expiries[i] || []) delete this.frames[i + ":" + date];
         }
@@ -211,7 +210,7 @@ export class Broker {
         ts = Number(p.currentTs);
       if (
         i >= 0 &&
-        this.open[i === 2 ? "BSE_INDEX" : "NSE_INDEX"] === 2 &&
+        this.open.NSE_INDEX === 2 &&
         Number.isFinite(spot) &&
         spot > 0 &&
         ts >= (this.prices[i]?.ts ?? 0) && ts <= Date.now() + 2000 && Date.now() - ts < 45000
@@ -232,7 +231,7 @@ export class Broker {
       }
       await Promise.allSettled(
         indices.map(async (instrument_key, i) => {
-          const segment = i === 2 ? "BSE_INDEX" : "NSE_INDEX";
+          const segment = "NSE_INDEX";
           if (
             this.open[segment] !== 2 ||
             Date.now() - (this.prices[i]?.ts ?? 0) > 45000

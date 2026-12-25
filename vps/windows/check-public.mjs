@@ -23,12 +23,12 @@ try {
         if(done || line.length>4000000) throw Error("Invalid stream");
         line+=value;
       }
-      if(JSON.parse(line.split("\n")[0]).items?.length!==3) throw Error("Expected three indices");
+      if(JSON.parse(line.split("\n")[0]).items?.length!==2) throw Error("Expected two indices");
     } finally {await reader.cancel();}
   });
   await probe("/live?day=2025-01-01",200,async r=>{
     const day=await r.json();
-    if (day.day!=="2025-01-01" || day.items?.length!==3) throw Error("Unexpected recording response");
+    if (day.day!=="2025-01-01" || day.items?.length!==2) throw Error("Unexpected recording response");
   });
   await probe("/admin/login",403);
 } catch(e) {

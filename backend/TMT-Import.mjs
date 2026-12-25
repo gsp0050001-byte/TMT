@@ -8,7 +8,7 @@ import {indices,metrics} from './market.mjs';
 
 const day='2026-12-24', prior='2026-12-23', interval=300000;
 const start=Date.parse(day+'T09:15:00+05:30');
-const expiries=['2026-12-29','2026-12-29','2026-12-31'];
+const expiries=['2026-12-29','2026-12-29'];
 const save=process.argv.includes('--save');
 const price=x=>Number.isFinite(x)&&x>0;
 const valid=x=>Number.isSafeInteger(x)&&x>=0;

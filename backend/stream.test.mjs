@@ -32,7 +32,7 @@ test("live endpoint restricts devices to quotes and expires stale data", async t
 });
 
 import { Broker, packet, indices } from "./market.mjs";
-test("V3 binary packets reach all three indices, ignore older ticks and clear on close", () => {
+test("V3 binary packets reach only NSE indices, ignore older ticks and clear on close", () => {
   const b = new Broker(()=>{});
   const now = Date.now();
   const status = n => b.receive(packet.encode({
@@ -41,10 +41,13 @@ test("V3 binary packets reach all three indices, ignore older ticks and clear on
   const send = (currentTs, value) => b.receive(packet.encode({
     currentTs, feeds:Object.fromEntries(indices.map((key,i)=>[key,{ltpc:{ltp:value+i}}]))
   }).finish());
+  assert.deepEqual(indices,["NSE_INDEX|Nifty 50","NSE_INDEX|Nifty Bank"]);
   status(2);
+  b.receive(packet.encode({currentTs:now,feeds:{"BSE_INDEX|SENSEX":{ltpc:{ltp:80000}}}}).finish());
+  assert.deepEqual(b.prices,{});
   send(now, 100);
   send(now-100, 200);
-  assert.deepEqual(update(b,0,[],now).items.map(x=>x.price.spot),[100,101,102]);
+  assert.deepEqual(update(b,0,[],now).items.map(x=>x.price.spot),[100,101]);
   status(3);
   assert.deepEqual(b.prices,{});
 });

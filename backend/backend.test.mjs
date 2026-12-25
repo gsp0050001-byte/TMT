@@ -132,7 +132,7 @@ test("device history requires opt-in and isolates day, rank and index including 
   assert.equal((await get('2999-12-01')).status,400);
   for (const delta of [0,15000])app.save({i:1,ts:ts+delta,spot:105,expiry:'2025-02-06',rows},0);
   const data=await(await get(day)).json();
-  assert.deepEqual(data.items.map(i=>i.frames.length),[0,2,0]);
+  assert.deepEqual(data.items.map(i=>i.frames.length),[0,2]);
   assert.equal(data.items[1].frames[1][0],ts+15000);
   assert.deepEqual(data.items[1].frames[1][2][0],[100,5800,1000,9400,1000]);
   for(const [d,r] of [[day,1],['2025-02-04',0]])
@@ -175,4 +175,32 @@ test('OHLC by index filters bad or extra bars and caches complete days without a
     assert.equal(data.items[0].frames.length,1);
   }
   assert.equal(calls,2);
+});
+
+test("NSE-only collector leaves old SENSEX history intact and refuses new SENSEX frames",async t=>{
+  const {DatabaseSync}=await import('node:sqlite');
+  const {mkdtempSync,rmSync}=await import('node:fs');
+  const {tmpdir}=await import('node:os');
+  const {join}=await import('node:path');
+  const dir=mkdtempSync(join(tmpdir(),'tmt-nse-'));
+  const DB_PATH=join(dir,'test.sqlite');
+  create({DB_PATH}).close();
+  const db=new DatabaseSync(DB_PATH);
+  db.exec("insert into frames values('2025-01-01',2,'2025-01-02',1,1,x'AB')");
+  const app=create({DB_PATH});
+  t.after(()=>{app.close();db.close();rmSync(dir,{recursive:true,force:true})});
+  const b=app.broker, ts=Date.now(), expiry=dateIST(ts+86400000);
+  app.save({i:2,ts,spot:105,expiry,rows},0);
+  b.token="fixture";
+  b.open={NSE_INDEX:2,BSE_INDEX:2};
+  for(const i of [0,1,2]) b.prices[i]={spot:105,ts};
+  const calls=[];
+  b.get=async(path,{instrument_key})=>{
+    calls.push(instrument_key);
+    return path.endsWith('/contract')?[{expiry}]:rows.map(r=>({...r,expiry,underlying_key:instrument_key}));
+  };
+  await b.collect();
+  assert.deepEqual(calls.sort(),['NSE_INDEX|Nifty 50','NSE_INDEX|Nifty 50','NSE_INDEX|Nifty Bank','NSE_INDEX|Nifty Bank']);
+  assert.deepEqual(db.prepare('select i from frames order by i').all().map(r=>r.i),[0,1,2]);
+  assert.equal(db.prepare('select hex(data) as value from frames where i=2').get().value,'AB');
 });
