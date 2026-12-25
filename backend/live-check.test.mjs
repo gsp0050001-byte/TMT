@@ -12,7 +12,7 @@ test('live check requires two adjacent real slots and matching replay per index'
  const rows=Array.from({length:11},(_,j)=>({strike_price:100+j,call_options:option,put_options:option}));
  for(let i=0;i<2;i++){
    const frames=[];
-   live.items.push({dates:[expiry],price:{ts:now},frame:{ts:now,expiry}});
+   live.items.push({dates:[expiry],price:{ts:now,spot:105},frame:{i,spot:105,rows,ts:now,expiry}});
    archive.items.push({dates:[expiry],frames});
    for(const ts of [now-360000,now-60000]){
      const f={i,expiry,ts,spot:105,rows};
@@ -22,6 +22,11 @@ test('live check requires two adjacent real slots and matching replay per index'
  }
  const run=()=>verify(db,live,archive,now).map(c=>c.status);
  assert.deepEqual(run(),['PASS','PASS']);
+ for(const [put,expected] of [[110,'50.00%'],[95,'-50.00%'],[100,'0.00%']]){
+   live.items[0].frame.rows=rows.map(r=>({...r,put_options:{market_data:{oi:put,prev_oi:90}}}));
+   assert.equal(verify(db,live,archive,now)[0].liveCIO,expected);
+ }
+ assert.equal(verify(db,live,archive,now)[0].savedCIO,'0.00%, 0.00%');
  archive.items[0].frames[0][1]++;
  db.exec('delete from frames where i=1');
 
