@@ -49,24 +49,72 @@ extension Account on _CioState {
   );
 
   void access() async {
-    await serviceStatus();
+    if (feed is! DeviceFeed) await serviceStatus();
+    var host = origin, code = '';
+    String? problem;
     if (!mounted) return;
     sheet(
       'Upstox market data',
-      (_) => Column(
+      (set) => Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           text(
-            !configured
+            feed is DeviceFeed
+                ? brokerStatus
+                : !configured
                 ? origin.isEmpty
-                      ? 'Market server not configured in this build.'
+                      ? 'Connect your private TMT server. Spot updates every second and option chains every 15 seconds.'
                       : 'Market access unavailable.'
                 : 'Service • $brokerStatus',
             14,
             p.sub,
           ),
           gap,
-          if (configured)
+          if (feed == null) ...[
+            TextFormField(
+              initialValue: host,
+              onChanged: (v) => host = v,
+              keyboardType: TextInputType.url,
+              decoration: const InputDecoration(
+                labelText: 'HTTPS server address',
+              ),
+            ),
+            gap,
+            TextFormField(
+              obscureText: true,
+              enableSuggestions: false,
+              autocorrect: false,
+              onChanged: (v) => code = v,
+              decoration: const InputDecoration(
+                labelText: 'Read-only device code',
+                helperText: 'Use a TMT code only. Never enter a broker token.',
+              ),
+            ),
+            if (problem != null) text(problem!, 12, p.red),
+            gap,
+            FilledButton(
+              onPressed: () {
+                final device = DeviceFeed.parse(host, code);
+                if (device == null) {
+                  set(
+                    () => problem =
+                        'Enter an HTTPS origin and a valid tmt_ code.',
+                  );
+                  return;
+                }
+                nav.currentState!.pop();
+                connect(device);
+                go(0);
+              },
+              child: const Text('Connect live feed'),
+            ),
+            text(
+              'The code stays in memory until you disconnect or close the app.',
+              11,
+              p.sub,
+            ),
+          ],
+          if (configured || feed != null)
             FilledButton(
               onPressed: () {
                 nav.currentState!.pop();
@@ -76,7 +124,11 @@ extension Account on _CioState {
                   connect();
                 }
               },
-              child: Text(feed == null ? 'Connect' : 'Stop receiving quotes'),
+              child: Text(
+                feed == null
+                    ? 'Connect with server session'
+                    : 'Stop receiving quotes',
+              ),
             ),
           if (admin) ...[
             const Divider(),
@@ -251,11 +303,11 @@ extension Account on _CioState {
         tile(
           Icons.info_outline,
           'About TMT CIO',
-          'Version 1.2.1',
+          'Version 1.2.2',
           () => sheet(
             'TMT CIO',
             (_) => text(
-              'Market Intelligence • Android 1.2.1\nCIO = 100 × (put Δ − call Δ) / max(|put Δ|, |call Δ|). Based on ATM ±5.',
+              'Market Intelligence • Android 1.2.2\nCIO = 100 × (put Δ − call Δ) / max(|put Δ|, |call Δ|). Based on ATM ±5.',
             ),
           ),
         ),

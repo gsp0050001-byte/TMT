@@ -1,16 +1,23 @@
 import { create } from "./server.mjs";
 process.umask(0o077);
-for (const k of [
-  "PUBLIC_ORIGIN",
-  "SUPABASE_URL",
-  "SUPABASE_PUBLISHABLE_KEY",
-  "ADMIN_IDS",
-])
-  if (!process.env[k]) throw Error("Missing " + k);
-for (const k of ["PUBLIC_ORIGIN", "SUPABASE_URL"])
-  if (new URL(process.env[k]).protocol !== "https:")
-    throw Error("HTTPS required");
+const standalone = !process.env.SUPABASE_URL;
+if (standalone && (!process.env.UPSTOX_ACCESS_TOKEN ||
+    !/^[a-f0-9]{64}(,[a-f0-9]{64})*$/.test(process.env.MARKET_DEVICE_HASHES || "")))
+  throw Error("Set a server access token and device hashes or configure the admin service");
+if (!standalone) {
+  for (const k of [
+    "PUBLIC_ORIGIN",
+    "SUPABASE_URL",
+    "SUPABASE_PUBLISHABLE_KEY",
+    "ADMIN_IDS",
+  ])
+    if (!process.env[k]) throw Error("Missing " + k);
+  for (const k of ["PUBLIC_ORIGIN", "SUPABASE_URL"])
+    if (new URL(process.env[k]).protocol !== "https:")
+      throw Error("HTTPS required");
+}
 const app = create(process.env);
+if (process.env.UPSTOX_ACCESS_TOKEN) app.broker.reset(process.env.UPSTOX_ACCESS_TOKEN);
 setInterval(() => app.broker.collect(), 15000);
 setInterval(
   () => app.drain().catch(() => console.error("Notification dispatch failed")),

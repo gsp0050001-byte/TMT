@@ -79,7 +79,7 @@ void main() {
       await t.pumpAndSettle();
       await tap(find.text('Upstox'));
       expect(
-        find.text('Market server not configured in this build.'),
+        find.text('Connect live feed'),
         findsOneWidget,
       );
       await t.tapAt(const Offset(25, 60));

@@ -1,3 +1,4 @@
+import { allowed, stream } from "./stream.mjs";
 import { createServer } from "node:http";
 import { DatabaseSync } from "node:sqlite";
 import { gzipSync, gunzipSync } from "node:zlib";
@@ -139,7 +140,7 @@ export function create(env, identity, sendPush) {
   }
   const broker = new Broker(save);
   async function user(token) {
-    if (!token) return;
+    if (!token || !env.SUPABASE_URL || token.startsWith("Bearer tmt_")) return;
     const res = await fetch(env.SUPABASE_URL + "/auth/v1/user", {
       headers: { apikey: env.SUPABASE_PUBLISHABLE_KEY, authorization: token },
       signal: AbortSignal.timeout(6000),
@@ -195,6 +196,12 @@ export function create(env, identity, sendPush) {
           return reply("Broker account mismatch or token exchange failed", 403);
         broker.reset(data.access_token);
         return reply("Upstox connected. Return to TMT CIO.");
+      }
+      if (path === "/live") {
+        if (req.method !== "GET") return reply("GET required", 405);
+        if (!allowed(req.headers.authorization, env.MARKET_DEVICE_HASHES))
+          return reply("Device access denied", 403);
+        return stream(res, broker, q.get("rank") === "1" ? 1 : 0);
       }
       const uid = await (identity || user)(req.headers.authorization);
       if (!uid) return reply("Sign in required", 401);
@@ -354,6 +361,7 @@ export function create(env, identity, sendPush) {
     close() {
       broker.reset();
       server.close();
+      server.closeAllConnections();
       db.close();
     },
   };

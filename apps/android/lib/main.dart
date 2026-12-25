@@ -1,3 +1,4 @@
+import 'realtime.dart';
 import 'dart:async';
 import 'dart:math';
 import 'dart:convert';
@@ -109,6 +110,7 @@ class _CioState extends State<Cio> {
 
   @override
   void dispose() {
+    disconnect();
     debounce?.cancel();
     authSub?.cancel();
     timer?.cancel();
@@ -141,6 +143,8 @@ class _CioState extends State<Cio> {
     request++;
     liveExp = min(1, liveExp);
     poll?.cancel();
+    subscription?.cancel();
+    if (feed is DeviceFeed) (feed as DeviceFeed).close();
     feed = null;
     contracts.clear();
     live.clear();
@@ -149,12 +153,111 @@ class _CioState extends State<Cio> {
     loading = false;
   }
 
-  void connect() {
+  StreamSubscription<Map>? subscription;
+  int retrySeconds = 1;
+  void listenDevice(DeviceFeed device) {
+    final id = ++request;
+    poll?.cancel();
+    subscription?.cancel();
+    device.close();
+    void failed([Object? error]) {
+      if (!mounted || request != id) return;
+      request++;
+      update(() {
+        loading = false;
+        live.clear();
+        quotes.clear();
+        contracts.clear();
+        brokerStatus = error is AccessDenied ? 'Access denied' : 'Reconnecting';
+      });
+      if (error is AccessDenied) {
+        note('Device access denied. Check your Upstox device code.');
+        return;
+      }
+      poll = Timer(Duration(seconds: retrySeconds), () => listenDevice(device));
+      retrySeconds = min(30, retrySeconds * 2);
+    }
+
+    subscription = device
+        .updates(liveExp)
+        .listen(
+          (data) {
+            if (!mounted || request != id) return;
+            try {
+              brokerStatus = data['state'] as String;
+              for (int i = 0; i < 3; i++) {
+                final item = data['items'][i] as Map;
+                final price = item['price'];
+                final dates = List<String>.from(item['dates']);
+                if (contracts[i]?.join(',') != dates.join(',')) live.remove(i);
+                contracts[i] = dates;
+                if (price == null) {
+                  live.remove(i);
+                  quotes.remove(i);
+                  continue;
+                }
+                final spot = (price['spot'] as num).toDouble();
+                final date = receipt(price['ts']);
+                if (!spot.isFinite ||
+                    spot <= 0 ||
+                    ist().difference(date).inSeconds.abs() > 45) {
+                  live.remove(i);
+                  quotes.remove(i);
+                  brokerStatus = 'Stale';
+                  continue;
+                }
+                final series = quotes[i] ??= [];
+                if (series.isEmpty || date.isAfter(series.last.date))
+                  series.add((date: date, v: spot));
+                if (series.length > 1500) series.removeAt(0);
+                if (item.containsKey('frame')) {
+                  final raw = item['frame'];
+                  if (raw == null) {
+                    live.remove(i);
+                    continue;
+                  }
+                  if (raw['i'] != i ||
+                      dates.isEmpty ||
+                      raw['expiry'] != dates[min(liveExp, dates.length - 1)])
+                    throw const FormatException();
+                  final frame = decodeFrame(raw);
+                  final history = live[i] ??= [];
+                  if (history.isEmpty ||
+                      frame.stamp.isAfter(history.last.stamp))
+                    history.add(frame);
+                  if (history.length > 300) history.removeAt(0);
+                }
+                if (live[i] != null &&
+                    ist().difference(live[i]!.last.stamp).inSeconds.abs() > 45)
+                  live.remove(i);
+              }
+              retrySeconds = 1;
+              update(() => loading = false);
+            } catch (e) {
+              subscription?.cancel();
+              device.close();
+              failed(e);
+            }
+          },
+          onError: failed,
+          onDone: () => failed(),
+          cancelOnError: true,
+        );
+  }
+
+  void connect([DeviceFeed? device]) {
     update(() {
       disconnect();
-      feed = Object();
+      feed = device ?? Object();
+      replay = false;
+      timer?.cancel();
+      retrySeconds = 1;
       loading = true;
     });
+    if (device != null) {
+      listenDevice(device);
+      return;
+    }
     refresh();
     poll = Timer.periodic(const Duration(seconds: 15), (_) => refresh());
   }
@@ -236,7 +339,11 @@ class _CioState extends State<Cio> {
         live.clear();
         if (feed != null) {
           loading = true;
-          refresh();
+          if (feed is DeviceFeed) {
+            listenDevice(feed as DeviceFeed);
+          } else {
+            refresh();
+          }
         }
       }
     });
@@ -443,7 +550,7 @@ class _CioState extends State<Cio> {
         ? recorded[tick].stamp
         : sampleMode
         ? sample(first, replay ? tick : 75, exp, dayForData).stamp
-        : live[first]?.last.stamp ?? quotes[first]?.last.date;
+        : quotes[first]?.last.date ?? live[first]?.last.stamp;
     final state = viewing
         ? 'Recorded replay'
         : replay
@@ -455,11 +562,15 @@ class _CioState extends State<Cio> {
         : stamp == null
         ? brokerStatus == 'authorization required'
               ? 'Reauthorize'
+              : feed is DeviceFeed
+              ? brokerStatus
               : 'Disconnected'
         : ist().difference(stamp).inSeconds > 45
         ? 'Stale'
         : live[first] != null
-        ? 'Upstox • Chain'
+        ? feed is DeviceFeed
+              ? 'Upstox • Live'
+              : 'Upstox • Chain'
         : 'Upstox • Spot only';
     final c = (sampleMode || viewing)
         ? (p.dark ? const Color(0xffffa75f) : amber)
@@ -578,7 +689,11 @@ class _CioState extends State<Cio> {
 
   Widget overview(int i) {
     final d = frames(i);
-    if (d.isEmpty) return panel([text('${symbols[i]} • No chain data')]);
+    if (d.isEmpty)
+      return panel([
+        text('${symbols[i]} • No chain data'),
+        if (!replay && quotes[i] != null) text('₹${fmt(quotes[i]!.last.v, 2)}'),
+      ]);
     final f = d.last;
     return InkWell(
       onTap: () => update(() {
@@ -598,7 +713,12 @@ class _CioState extends State<Cio> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   text(symbols[i]),
-                  fit(text('₹${fmt(f.spot, 2)}', 19)),
+                  fit(
+                    text(
+                      '₹${fmt(replay ? f.spot : quotes[i]?.last.v ?? f.spot, 2)}',
+                      19,
+                    ),
+                  ),
                   text(
                     'PCR  ${f.ratio(full)?.toStringAsFixed(2) ?? '—'}',
                     12,
@@ -610,7 +730,10 @@ class _CioState extends State<Cio> {
             SizedBox(
               width: 80,
               height: 44,
-              child: Series(points(d), spark: true),
+              child: Series(
+                !replay && quotes[i] != null ? quotes[i]! : points(d),
+                spark: true,
+              ),
             ),
           ],
         ),
@@ -622,7 +745,11 @@ class _CioState extends State<Cio> {
     for (final f in d) (date: f.stamp, v: score ? f.score : f.spot),
   ];
   List<Widget> dashboard(List<Frame> data) {
-    final f = data.last, delta = (data.last.spot / data.first.spot - 1) * 100;
+    final f = data.last;
+    final prices = !replay && quotes[first] != null
+        ? quotes[first]!
+        : points(data);
+    final delta = (prices.last.v / prices.first.v - 1) * 100;
     final width = max(1, max(f.dc.abs(), f.dp.abs()));
     Widget oi(bool put) {
       final c = put ? p.green : p.red;
@@ -674,7 +801,14 @@ class _CioState extends State<Cio> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   text('${symbols[index]}  •  SPOT', 11, p.sub),
-                  fit(text('₹${fmt(f.spot, 2)}', 25, p.ink, FontWeight.w700)),
+                  fit(
+                    text(
+                      '₹${fmt(prices.last.v, 2)}',
+                      25,
+                      p.ink,
+                      FontWeight.w700,
+                    ),
+                  ),
                   small,
                   text(
                     '${signed(delta, 2)}%  since start',
@@ -688,7 +822,7 @@ class _CioState extends State<Cio> {
             SizedBox(
               width: 115,
               height: 54,
-              child: Series(points(data), spark: true),
+              child: Series(prices, spark: true),
             ),
           ],
         ),
@@ -742,10 +876,14 @@ class _CioState extends State<Cio> {
         small,
         text('Put Δ − Call Δ   •   vs previous close', 11, p.sub),
       ], pad: 12),
+      if (!replay && feed is DeviceFeed)
+        text(
+          'Option chain • ${time(f.stamp)}:${two(f.stamp.second)} IST · 15s interval',
+          11,
+          p.sub,
+        ),
       panel([Series(points(data, true), momentum: true)]),
-      panel([
-        Series(points(data), initial: chartType, key: ValueKey(chartType)),
-      ]),
+      panel([Series(prices, initial: chartType, key: ValueKey(chartType))]),
     ];
   }
 

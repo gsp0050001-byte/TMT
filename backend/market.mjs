@@ -131,6 +131,7 @@ export class Broker {
   reconnect(token) {
     if (this.token !== token) return;
     this.state = "reconnecting";
+    this.frames = {};
     this.open = {};
     this.prices = {};
     clearTimeout(this.watch);
@@ -174,22 +175,7 @@ export class Broker {
         if (this.ws !== ws) return;
         try {
           alive();
-          const p = packet.decode(raw);
-          this.state = "connected";
-          this.delay = 1000;
-          if (p.marketInfo) this.open = p.marketInfo.segmentStatus;
-          for (const [key, feed] of Object.entries(p.feeds)) {
-            const i = indices.indexOf(key),
-              spot = feed.ltpc?.ltp,
-              ts = Number(p.currentTs);
-            if (
-              i >= 0 &&
-              Number.isFinite(spot) &&
-              spot > 0 &&
-              Math.abs(ts - Date.now()) < 45000
-            )
-              this.prices[i] = { spot, ts };
-          }
+          this.receive(raw);
         } catch {
           ws.terminate();
         }
@@ -200,6 +186,33 @@ export class Broker {
       });
     } catch {
       this.reconnect(token);
+    }
+  }
+  receive(raw) {
+    const p = packet.decode(raw);
+    this.state = "connected";
+    this.delay = 1000;
+    if (p.marketInfo) {
+      this.open = p.marketInfo.segmentStatus;
+      for (let i=0; i<indices.length; i++) {
+        if (this.open[i === 2 ? "BSE_INDEX" : "NSE_INDEX"] !== 2) {
+          delete this.prices[i];
+          for (const date of this.expiries[i] || []) delete this.frames[i + ":" + date];
+        }
+      }
+    }
+    for (const [key, feed] of Object.entries(p.feeds)) {
+      const i = indices.indexOf(key),
+        spot = feed.ltpc?.ltp,
+        ts = Number(p.currentTs);
+      if (
+        i >= 0 &&
+        this.open[i === 2 ? "BSE_INDEX" : "NSE_INDEX"] === 2 &&
+        Number.isFinite(spot) &&
+        spot > 0 &&
+        ts >= (this.prices[i]?.ts ?? 0) && ts <= Date.now() + 2000 && Date.now() - ts < 45000
+      )
+        this.prices[i] = { spot, ts };
     }
   }
   async collect() {
