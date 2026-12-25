@@ -17,10 +17,13 @@ if (process.argv[2] === "init") {
   console.log("Save this private TMT device code now:",code);
 } else {
   const {UPSTOX_VAULT_KEY, MARKET_DEVICE_HASHES} = JSON.parse(readFileSync(config,"utf8"));
-  if (![UPSTOX_VAULT_KEY,MARKET_DEVICE_HASHES].every(v=>/^[a-f0-9]{64}$/.test(v)))
+  const open = existsSync(resolve("public-read.enabled"));
+  if (!/^[a-f0-9]{64}$/.test(UPSTOX_VAULT_KEY) || (!open && !/^[a-f0-9]{64}$/.test(MARKET_DEVICE_HASHES)))
     throw Error("Invalid TMT configuration");
-  Object.assign(process.env,{UPSTOX_VAULT_KEY,MARKET_DEVICE_HASHES,
-    DEVICE_HISTORY:existsSync(resolve("device-history.enabled"))?"enabled":"disabled",
+  Object.assign(process.env,{UPSTOX_VAULT_KEY,
+    MARKET_PUBLIC_READ:open?"enabled":"disabled",
+    MARKET_DEVICE_HASHES:open?"":MARKET_DEVICE_HASHES,
+    DEVICE_HISTORY:open||existsSync(resolve("device-history.enabled"))?"enabled":"disabled",
     UPSTOX_CALENDAR:"enabled",
     DB_PATH:resolve("data","tmt.sqlite"), BIND:"127.0.0.1", PORT:"17321"});
   if (process.argv[2] === "token") {

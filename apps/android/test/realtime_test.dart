@@ -6,23 +6,22 @@ import 'package:tmt_cio/realtime.dart';
 
 void main() {
   const host = 'https://feed.example.org';
-  final code = 'tmt_${'f' * 64}';
-  test('private origin and device code required', () {
+  test('HTTPS origin required', () {
     for (final url in [
       'http://feed.example.org',
       'https://me@feed.example.org',
       'https://feed.example.org/?key=value',
     ]) {
-      expect(DeviceFeed.parse(url, code), isNull);
+      expect(DeviceFeed.parse(url), isNull);
     }
-    expect(DeviceFeed.parse(host, 'broker-token'), isNull);
+    expect(DeviceFeed.parse(host), isNotNull);
   });
   test(
-    'stream uses authorization header and delivers consecutive spot updates',
+    'stream omits authorization header and delivers consecutive spot updates',
     () async {
       final client = MockClient((request) async {
         expect(request.url.toString(), '$host/live?rank=1');
-        expect(request.headers['Authorization'], 'Bearer $code');
+        expect(request.headers['Authorization'], isNull);
         expect(request.followRedirects, isFalse);
         return http.Response(
           [101, 102]
@@ -44,7 +43,7 @@ void main() {
         );
       });
       expect(
-        await DeviceFeed.parse(host, code)!
+        await DeviceFeed.parse(host)!
             .updates(1, client: client)
             .map((e) => e['items'][0]['price']['spot'])
             .toList(),
@@ -55,7 +54,7 @@ void main() {
   test('device denial stops the stream', () async {
     final client = MockClient((_) async => http.Response('', 403));
     await expectLater(
-      DeviceFeed.parse(host, code)!.updates(0, client: client).first,
+      DeviceFeed.parse(host)!.updates(0, client: client).first,
       throwsA(isA<AccessDenied>()),
     );
   });

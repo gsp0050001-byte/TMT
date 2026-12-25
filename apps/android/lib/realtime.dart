@@ -3,10 +3,10 @@ import 'package:http/http.dart' as http;
 
 class DeviceFeed {
   final Uri server;
-  final String _code;
+
   http.Client? _client;
-  DeviceFeed(this.server, this._code);
-  static DeviceFeed? parse(String host, String code) {
+  DeviceFeed(this.server);
+  static DeviceFeed? parse(String host) {
     final url = Uri.tryParse(host.trim());
     if (url == null ||
         url.scheme != 'https' ||
@@ -14,18 +14,16 @@ class DeviceFeed {
         url.userInfo.isNotEmpty ||
         url.hasQuery ||
         url.hasFragment ||
-        !['', '/'].contains(url.path) ||
-        !RegExp(r'^tmt_[0-9a-f]{64}$').hasMatch(code.trim()))
+        !['', '/'].contains(url.path))
       return null;
-    return DeviceFeed(url, code.trim());
+    return DeviceFeed(url);
   }
 
   Future<Map> recordings(String query) async {
     final client = http.Client();
     try {
       final req = http.Request('GET', server.resolve('/live?$query'))
-        ..followRedirects = false
-        ..headers['Authorization'] = 'Bearer $_code';
+        ..followRedirects = false;
       final response = await client
           .send(req)
           .timeout(const Duration(seconds: 12));
@@ -55,8 +53,7 @@ class DeviceFeed {
     final connection = _client = client ?? http.Client();
     try {
       final request = http.Request('GET', server.resolve('/live?rank=$rank'))
-        ..followRedirects = false
-        ..headers['Authorization'] = 'Bearer $_code';
+        ..followRedirects = false;
       final result = await connection
           .send(request)
           .timeout(const Duration(seconds: 10));

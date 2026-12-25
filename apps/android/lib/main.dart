@@ -36,13 +36,15 @@ Future<void> main() async {
   } catch (_) {
     db = null;
   }
-  runApp(Cio(await SharedPreferences.getInstance()));
+  runApp(Cio(await SharedPreferences.getInstance(), autoConnect: true));
 }
 
 class Cio extends StatefulWidget {
+  static const marketUrl = 'https://13.53.193.63:8000';
+  final bool autoConnect;
   final SharedPreferences prefs;
   final Future<Map> Function(String)? dayLoader;
-  const Cio(this.prefs, {super.key, this.dayLoader});
+  const Cio(this.prefs, {super.key, this.autoConnect = false, this.dayLoader});
   @override
   State<Cio> createState() => _CioState();
 }
@@ -129,7 +131,11 @@ class _CioState extends State<Cio> {
       const Duration(seconds: 30),
       (_) => checkClock(),
     );
-    if (widget.dayLoader != null || configured)
+    if (widget.autoConnect && !configured && widget.dayLoader == null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) connect(DeviceFeed.parse(Cio.marketUrl)!);
+      });
+    } else if (widget.dayLoader != null || configured)
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) unawaited(loadDay());
       });
@@ -218,7 +224,7 @@ class _CioState extends State<Cio> {
         brokerStatus = error is AccessDenied ? 'Access denied' : 'Reconnecting';
       });
       if (error is AccessDenied) {
-        note('Device access denied. Check your Upstox device code.');
+        note('Market feed unavailable. Check server access.');
         return;
       }
       poll = Timer(Duration(seconds: retrySeconds), () => listenDevice(device));

@@ -211,6 +211,8 @@ export function create(env, identity, sendPush) {
     const holiday = day !== requested || !items.some(item=>item.dates.length) ? await holidayOn(requested) : false;
     return reply({day,items,holiday});
   }
+  const publicFeed = env.MARKET_PUBLIC_READ === "enabled";
+  let active = 0, starts = 0, windowStart = Date.now();
   const server = createServer(async (req, res) => {
     res.setHeader("Cache-Control", "no-store");
     res.setHeader("Referrer-Policy", "no-referrer");
@@ -223,6 +225,19 @@ export function create(env, identity, sendPush) {
       const url = new URL(req.url, "http://localhost"),
         path = url.pathname,
         q = url.searchParams;
+      if (publicFeed) {
+        if (req.method !== "GET" || !["/health", "/live"].includes(path))
+          return reply("Unavailable", 403);
+        if (Date.now() - windowStart >= 10000) {
+          starts = 0;
+          windowStart = Date.now();
+        }
+        if (path === "/live") {
+          if (++starts > 240 || active >= 500) return reply("Busy", 429);
+          active++;
+          res.once("close", () => active--);
+        }
+      }
       if (path === "/health") return reply({ ok: true });
       if (path === "/oauth/callback") {
         const state = q.get("state"),
@@ -263,7 +278,7 @@ export function create(env, identity, sendPush) {
       }
       if (path === "/live") {
         if (req.method !== "GET") return reply("GET required", 405);
-        if (!allowed(req.headers.authorization, env.MARKET_DEVICE_HASHES))
+        if (!publicFeed && !allowed(req.headers.authorization, env.MARKET_DEVICE_HASHES))
           return reply("Device access denied", 403);
         if (q.has("day")) {
           if (env.DEVICE_HISTORY !== "enabled") return reply("Recordings disabled",403);

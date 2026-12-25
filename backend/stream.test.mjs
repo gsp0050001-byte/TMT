@@ -48,3 +48,17 @@ test("V3 binary packets reach all three indices, ignore older ticks and clear on
   status(3);
   assert.deepEqual(b.prices,{});
 });
+
+test("public mode serves only anonymous read-only market routes", async t => {
+  const app=create({DB_PATH:":memory:",MARKET_PUBLIC_READ:"enabled",DEVICE_HISTORY:"enabled"});
+  t.after(()=>app.close());
+  await new Promise(done=>app.server.listen(0,"127.0.0.1",done));
+  const get=(path,method="GET")=>fetch("http://127.0.0.1:"+app.server.address().port+path,{method});
+  const live=await get("/live");
+  assert.equal(live.status,200);
+  await live.body.cancel();
+  assert.equal((await get("/live?day=2025-01-01")).status,200);
+  for(const path of ["/admin/login","/oauth/callback","/sessions","/device","/snapshot"])
+    assert.equal((await get(path)).status,403);
+  assert.equal((await get("/live","POST")).status,403);
+});

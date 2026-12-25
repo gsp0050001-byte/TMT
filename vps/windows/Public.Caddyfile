@@ -1,0 +1,27 @@
+{
+	admin off
+	auto_https disable_redirects
+	default_sni 13.53.193.63
+}
+https://13.53.193.63:8000 {
+	tls {
+		issuer acme https://acme-v02.api.letsencrypt.org/directory {
+			profile shortlived
+			disable_tlsalpn_challenge
+		}
+	}
+	@feed {
+		method GET
+		path /health /live
+	}
+	handle @feed {
+		reverse_proxy 127.0.0.1:17321 {
+			header_up -Authorization
+			header_up -Cookie
+			flush_interval -1
+		}
+	}
+	handle {
+		respond 403
+	}
+}
