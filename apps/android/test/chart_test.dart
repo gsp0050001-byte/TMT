@@ -4,6 +4,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:tmt_cio/main.dart';
 import 'package:tmt_cio/chart.dart';
 import 'package:tmt_cio/design.dart';
+import 'package:tmt_cio/trading_day.dart';
 
 void main() {
   final plot = find.byKey(const Key('fullscreen-trace'));
@@ -21,6 +22,46 @@ void main() {
     expect(bars(data, 3).first.length, 2);
     expect(bars(data, 60).first.length, 4);
     expect(bars(data, 1440).length, 2);
+  });
+  test('NIFTY and BANKNIFTY keep wick extrema, close and replay cutoff', () {
+    const day = '2026-12-24';
+    final ts = DateTime.parse('${day}T09:15:00+05:30').millisecondsSinceEpoch;
+    final d = TradingDay.parse(
+      {
+        'day': day,
+        'items': [
+          for (final n in [25000, 63000])
+            {
+              'dates': [],
+              'frames': [],
+              'ohlc': [
+                [ts, n, n + 20, n - 5, n + 10],
+                [ts + 60000, n + 10, n + 12, n - 20, n - 10],
+                [ts + 120000, n, n - 2, n + 1, n],
+              ],
+            },
+        ],
+      },
+      day,
+      0,
+      false,
+    );
+    for (final i in [0, 1]) {
+      final n = i == 0 ? 25000 : 63000;
+      final series = d.spotBars(i, null);
+      expect(bars(series, 1).length, 2);
+      expect(bars(series, 5).single.map((pt) => pt.v), [
+        n,
+        n + 20,
+        n - 5,
+        n + 10,
+        n + 10,
+        n + 12,
+        n - 20,
+        n - 10,
+      ]);
+      expect(d.spotBars(i, DateTime.utc(2026, 12, 24, 9, 16)).length, 4);
+    }
   });
   for (final momentum in [false, true]) {
     testWidgets(

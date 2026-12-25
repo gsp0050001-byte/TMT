@@ -5,7 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import { gzipSync, gunzipSync } from "node:zlib";
 import { randomUUID } from "node:crypto";
 import { GoogleAuth } from "google-auth-library";
-import { Broker, metrics, validRule, tripped, dateIST } from "./market.mjs";
+import { Broker, indices, metrics, validRule, tripped, dateIST } from "./market.mjs";
 
 const json = JSON.stringify;
 const names = ["NIFTY", "BANKNIFTY", "SENSEX"];
@@ -14,6 +14,7 @@ export function create(env, identity, sendPush) {
   const db = new DatabaseSync(env.DB_PATH || "tmt.sqlite");
   db.exec(`
  pragma journal_mode=WAL;
+ create table if not exists spot_minutes(day text,i integer,data blob,primary key(day,i));
  create table if not exists frames(day text,i integer,expiry text,slot integer,ts integer,data blob,primary key(day,i,expiry,slot));
  create table if not exists session_tail(day text,i integer,expiry text,ts integer,data blob,primary key(day,i,expiry));
  create table if not exists devices(token text primary key,uid text);
@@ -177,6 +178,37 @@ export function create(env, identity, sendPush) {
   }
   // A single exchange day, only the fields used by the dashboard. Keep
   // the original five-minute recording API and access policy intact.
+  const pendingBars = new Map(), retryAfter = new Map();
+  async function spotMinutes(day, i, today) {
+    const key = day + ':' + i;
+    const stored = db.prepare('select data from spot_minutes where day=? and i=?').get(day,i);
+    if (stored) return JSON.parse(gunzipSync(stored.data));
+    if (pendingBars.has(key)) return pendingBars.get(key).catch(()=>[]);
+    if (!broker.token || pendingBars.size >= 4) return [];
+    if (retryAfter.get(key)?.until>Date.now()) return retryAfter.get(key).rows;
+    const start = Date.parse(day+'T09:15:00+05:30');
+    const job = (async()=>{
+      const id = encodeURIComponent(indices[i]);
+      const path = day===today ? 'v3/historical-candle/intraday/'+id+'/minutes/1'
+        : 'v3/historical-candle/'+id+'/minutes/1/'+day+'/'+day;
+      const data = await broker.get(path);
+      const rows = new Map();
+      for(const [stamp,o,h,l,c] of data.candles){
+        const t=Date.parse(stamp);
+        if(!Number.isFinite(t)||t<start||t>=start+375*60000||(t-start)%60000||
+           t+60000>Date.now() || ![o,h,l,c].every(n=>Number.isFinite(n)&&n>0) ||
+           h<Math.max(o,c)||l>Math.min(o,c)) continue;
+        rows.set(t,[t,o,h,l,c]);
+      }
+      const result=[...rows.values()].sort((a,b)=>a[0]-b[0]);
+      if(result.length===375) db.prepare('insert or ignore into spot_minutes values(?,?,?)')
+        .run(day,i,gzipSync(json(result)));
+      return result;
+    })();
+    pendingBars.set(key,job);
+    let rows=[]; try {rows=await job;return rows;} catch {return [];}
+    finally {pendingBars.delete(key);if(retryAfter.size>=24)retryAfter.clear(); retryAfter.set(key,{until:Date.now()+60000,rows});}
+  }
   const scopeSize = q => q.get("scope") === "nse" ? 2 : names.length;
   async function session(q, reply) {
     const requested = q.get("day"), today = dateIST(Date.now());
@@ -210,6 +242,9 @@ export function create(env, identity, sendPush) {
       items.push({dates,frames});
     }
     const holiday = day !== requested || !items.some(item=>item.dates.length) ? await holidayOn(requested) : false;
+    if(q.get('ohlc')==='1') await Promise.all(items.slice(0,2).map(async(item,i)=>{
+      if(item.frames.length) item.ohlc=await spotMinutes(day,i,today).catch(()=>[]);
+    }));
     return reply({day,items,holiday});
   }
   const publicFeed = env.MARKET_PUBLIC_READ === "enabled";

@@ -5,6 +5,14 @@ import 'market.dart';
 
 typedef Point = ({DateTime date, double v});
 
+bool hasOhlc(List<Point> data) =>
+    data.length >= 4 && data.first.date == data[3].date;
+bool sparse(List<Point> data) =>
+    data.length > 1 &&
+    !hasOhlc(data) &&
+    data.last.date.difference(data.first.date).inSeconds >=
+        240 * (data.length - 1);
+
 class Series extends StatelessWidget {
   final List<Point> data;
   final bool momentum, spark;
@@ -36,7 +44,7 @@ class _Graph extends StatefulWidget {
 class _GraphState extends State<_Graph> {
   late int mode = widget.initial;
   int average = 0, interval = 0;
-  double zoom = 1, pan = 0, start = 1;
+  double zoom = 0, pan = 0, start = 1;
   Offset? focus;
   @override
   Widget build(BuildContext context) {
@@ -44,8 +52,17 @@ class _GraphState extends State<_Graph> {
     final m = widget.momentum, s = widget.spark;
     if (widget.data.isEmpty)
       return Center(child: text('No observations yet', 12, p.sub));
-    final all = bars(widget.data, [0, 5, 15, 30][interval]);
-    final count = max(1, (all.length / zoom).ceil());
+    final grouped = !m && !s && (mode == 1 || hasOhlc(widget.data));
+    final minutes = interval == 0 && grouped
+        ? (sparse(widget.data) ? 15 : 1)
+        : [0, 5, 15, 30][interval];
+    final all = bars(widget.data, minutes);
+    final usable = all.any((row) => row.length > 1);
+    final drawCandles = mode == 1 && usable;
+    final scale = zoom == 0
+        ? (drawCandles ? max(1.0, all.length / 40) : 1.0)
+        : zoom;
+    final count = max(1, (all.length / scale).ceil());
     final end = all.length - pan.round().clamp(0, all.length - count);
     final rows = all.sublist(end - count, end);
     final vals = widget.data.map((v) => v.v);
@@ -58,7 +75,7 @@ class _GraphState extends State<_Graph> {
           onDoubleTap: s
               ? null
               : () => setState(() {
-                  zoom = 1;
+                  zoom = 0;
                   pan = 0;
                   focus = null;
                 }),
@@ -68,7 +85,7 @@ class _GraphState extends State<_Graph> {
           onScaleStart: s
               ? null
               : (d) {
-                  start = zoom;
+                  start = scale;
                 },
           onScaleUpdate: s
               ? null
@@ -82,7 +99,7 @@ class _GraphState extends State<_Graph> {
                 }),
           child: CustomPaint(
             size: Size(w, box.maxHeight),
-            painter: Trace(rows, p, m, s, mode == 1, average, focus),
+            painter: Trace(rows, p, m, s, drawCandles, average, focus),
           ),
         );
       },
@@ -97,7 +114,7 @@ class _GraphState extends State<_Graph> {
             tooltip: m ? 'View CIO momentum chart' : 'View spot chart',
             onPressed: widget.open == null
                 ? null
-                : () => widget.open!(mode, average, [1, 5, 15, 30][interval]),
+                : () => widget.open!(mode, average, max(1, minutes)),
             icon: const Icon(Icons.fullscreen, size: 21),
           ),
         ),
@@ -106,18 +123,26 @@ class _GraphState extends State<_Graph> {
           text('L  ${fmt(vals.reduce(min), 2)}$unit', 11, p.red),
         ),
         gap,
+        if (!m && mode == 1 && !usable)
+          text('Line only • waiting for more prices', 11, p.sub),
         SizedBox(height: 188, child: graph),
         small,
         Row(
           children: [
             Expanded(
               child: segments(
-                ['Ticks', '5m', '15m', '30m'],
-                interval,
+                [
+                  grouped && !sparse(widget.data) ? '1m' : 'Ticks',
+                  '5m',
+                  '15m',
+                  '30m',
+                ],
+                interval == 0 && minutes == 15 ? 2 : interval,
                 (v) => setState(() {
                   interval = v;
+                  if (v == 0 && sparse(widget.data)) mode = 0;
                   pan = 0;
-                  zoom = 1;
+                  zoom = 0;
                   focus = null;
                 }),
               ),
@@ -130,7 +155,13 @@ class _GraphState extends State<_Graph> {
                       ? Icons.candlestick_chart_outlined
                       : Icons.show_chart,
                 ),
-                onPressed: () => setState(() => mode = 1 - mode),
+                onPressed: () => setState(() {
+                  mode = 1 - mode;
+                  if (mode == 1 && sparse(widget.data)) interval = 2;
+                  focus = null;
+                  zoom = 0;
+                  pan = 0;
+                }),
               ),
             TextButton(
               onPressed: () => setState(() => average = (average + 1) % 3),
@@ -195,10 +226,10 @@ class _TradingChartState extends State<TradingChart> {
   late int minutes = widget.minutes;
   late bool candles = !widget.momentum && widget.mode == 1;
   bool expanded = false;
-  double zoom = 1, base = 1, pan = 0;
+  double zoom = 0, base = 1, pan = 0;
   Offset? focus;
   void reset() {
-    zoom = 1;
+    zoom = 0;
     pan = 0;
     focus = null;
   }
@@ -210,6 +241,7 @@ class _TradingChartState extends State<TradingChart> {
       final d = widget.read(), m = widget.momentum, p = colors(context);
       final series = d.data.where((e) => e.v.isFinite).toList();
       final all = bars(series, minutes);
+      final drawCandles = candles && all.any((r) => r.length > 1);
       final title = m ? 'CIO Momentum' : 'Spot Price';
       final value = series.isEmpty
           ? '—'
@@ -223,7 +255,10 @@ class _TradingChartState extends State<TradingChart> {
                 ? p.sub
                 : p.green)
           : p.ink;
-      final count = max(1, (all.length / zoom).ceil());
+      final scale = zoom == 0
+          ? (drawCandles ? max(1.0, all.length / 40) : 1.0)
+          : zoom;
+      final count = max(1, (all.length / scale).ceil());
       final end =
           all.length - pan.round().clamp(0, max(0, all.length - count)).toInt();
       final visible = all.isEmpty
@@ -343,7 +378,12 @@ class _TradingChartState extends State<TradingChart> {
                                   ? Icons.show_chart
                                   : Icons.candlestick_chart_outlined,
                             ),
-                            onPressed: () => setState(() => candles = !candles),
+                            onPressed: () => setState(() {
+                              candles = !candles;
+                              if (candles && sparse(series) && minutes <= 5)
+                                minutes = 15;
+                              reset();
+                            }),
                           ),
                         IconButton(
                           tooltip: 'Reset view',
@@ -386,6 +426,8 @@ class _TradingChartState extends State<TradingChart> {
                                     text(
                                       m
                                           ? 'Session H  ${pct(session.reduce(max))}     L  ${pct(session.reduce(min))}     ${time(r.last.date)}  ${pct(r.last.v)}'
+                                          : r.length == 1
+                                          ? 'Spot ${fmt(r.last.v, 2)} • single observation'
                                           : 'O ${fmt(r.first.v, 2)}   H ${fmt(vals.reduce(max), 2)}   L ${fmt(vals.reduce(min), 2)}   C ${fmt(r.last.v, 2)}',
                                       12,
                                       p.ink,
@@ -402,7 +444,7 @@ class _TradingChartState extends State<TradingChart> {
                                     setState(() => focus = e.localPosition),
                                 onLongPressMoveUpdate: (e) =>
                                     setState(() => focus = e.localPosition),
-                                onScaleStart: (_) => base = zoom,
+                                onScaleStart: (_) => base = scale,
                                 onScaleUpdate: (e) => setState(() {
                                   focus = null;
                                   zoom = (base * e.scale).clamp(
@@ -429,7 +471,7 @@ class _TradingChartState extends State<TradingChart> {
                                       p,
                                       m,
                                       false,
-                                      candles,
+                                      drawCandles,
                                       widget.average,
                                       focus,
                                     ),
@@ -446,6 +488,10 @@ class _TradingChartState extends State<TradingChart> {
                                   text(
                                     m
                                         ? '−200% to +200%   •   Thresholds −20% / +20%   •   IST'
+                                        : candles && !drawCandles
+                                        ? 'Line only • insufficient prices for candles'
+                                        : hasOhlc(series)
+                                        ? 'Upstox OHLC   •   IST'
                                         : 'OHLC from observed prices   •   IST',
                                     11,
                                     p.sub,
@@ -594,11 +640,14 @@ class Trace extends CustomPainter {
           Offset(x(i), y(prices.reduce(min))),
           c,
         );
-        line(
-          Offset(x(i), y(open)),
-          Offset(x(i), y(close) + .5),
-          c,
-          min(24.0, max(1.0, w / rows.length * .62)),
+        final bodyWidth = min(24.0, max(1.0, w / rows.length * .65));
+        canvas.drawRect(
+          Rect.fromCenter(
+            center: Offset(x(i), (y(open) + y(close)) / 2),
+            width: bodyWidth,
+            height: max(1.5, (y(open) - y(close)).abs()),
+          ),
+          Paint()..color = r.length == 1 ? p.sub : c,
         );
       } else if (i == 0) {
         path.moveTo(x(i), y(close));

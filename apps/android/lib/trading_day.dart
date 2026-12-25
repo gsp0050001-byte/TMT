@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'market.dart';
+import 'chart.dart' show Point;
 
 String dayKey(DateTime d) => d.toIso8601String().substring(0, 10);
 DateTime todayIST() => DateUtils.dateOnly(ist());
@@ -7,6 +8,14 @@ DateTime todayIST() => DateUtils.dateOnly(ist());
 class TradingDay {
   final String day;
   final bool holiday;
+  // Each completed minute contributes its OHLC extrema to a single bucket.
+  final candles = <int, List<Point>>{};
+  List<Point> spotBars(int i, DateTime? through) => [
+    for (final pt in candles[i] ?? const <Point>[])
+      if (through == null ||
+          !pt.date.add(const Duration(minutes: 1)).isAfter(through))
+        pt,
+  ];
   final Map<int, List<Frame>> data = {};
   final Map<int, List<String>> contracts = {};
   TradingDay(this.day, {this.holiday = false});
@@ -19,6 +28,30 @@ class TradingDay {
     final session = TradingDay(key, holiday: payload['holiday'] == true);
     for (int i = 0; i < 2; i++) {
       final item = payload['items'][i];
+      final prices = session.candles[i] = [];
+      if (item['ohlc'] is List) {
+        for (final bar in item['ohlc']) {
+          if (bar is! List ||
+              bar.length != 5 ||
+              bar.first is! int ||
+              !bar.skip(1).every((v) => v is num && v.isFinite && v > 0))
+            continue;
+          final t = receipt(bar.first);
+          if (dayKey(t) != key ||
+              t.second != 0 ||
+              t.minute + t.hour * 60 < 555 ||
+              t.minute + t.hour * 60 >= 930 ||
+              prices.isNotEmpty && !t.isAfter(prices.last.date) ||
+              bar[2] < bar[1] ||
+              bar[2] < bar[4] ||
+              bar[3] > bar[1] ||
+              bar[3] > bar[4])
+            continue;
+          for (final v in bar.skip(1)) {
+            prices.add((date: t, v: (v as num).toDouble()));
+          }
+        }
+      }
       final dates = List<String>.from(item['dates']);
       session.contracts[i] = dates;
       final frames = session.data[i] = [];

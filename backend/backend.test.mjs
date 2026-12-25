@@ -153,3 +153,26 @@ test("closed session fallback reports its original date and confirmed holiday", 
   assert.equal(session.holiday,true);
   assert.equal(session.items[0].frames.length,1);
 });
+
+test('OHLC by index filters bad or extra bars and caches complete days without altering replay',async t=>{
+  const app=create({DB_PATH:':memory:',MARKET_PUBLIC_READ:'enabled',DEVICE_HISTORY:'enabled'});
+  t.after(()=>app.close());
+  await new Promise(done=>app.server.listen(0,'127.0.0.1',done));
+  const day='2025-02-03',ts=Date.parse(day+'T09:15:00+05:30');
+  for(const i of [0,1])app.save({i,ts,spot:105,expiry:'2025-02-06',rows},0);
+  app.broker.token='fixture';
+  let calls=0;
+  app.broker.get=async path=>{
+    calls++;
+    const n=path.includes('Bank')?63000:25000;
+    return {candles:Array.from({length:376},(_,i)=>[new Date(ts+i*60000).toISOString(),n,n+15,n-12,n+8]).reverse()};
+  };
+  const url='http://127.0.0.1:'+app.server.address().port+'/live?scope=nse&ohlc=1&day='+day;
+  for(let i=0;i<2;i++){
+    const data=await(await fetch(url)).json();
+    assert.equal(data.items[0].ohlc.length,375);
+    assert.deepEqual(data.items[1].ohlc[0],[ts,63000,63015,62988,63008]);
+    assert.equal(data.items[0].frames.length,1);
+  }
+  assert.equal(calls,2);
+});

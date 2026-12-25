@@ -451,7 +451,8 @@ class _CioState extends State<Cio> {
       return;
     final id = ++dateRequest;
     final key = dayKey(date), rank = exp, latest = !past && closed;
-    final query = 'day=$key&rank=$rank&latest=${latest ? 1 : 0}&scope=nse';
+    final query =
+        'day=$key&rank=$rank&latest=${latest ? 1 : 0}&scope=nse&ohlc=1';
     update(() {
       fetching = true;
       recordingError = null;
@@ -1077,11 +1078,18 @@ class _CioState extends State<Cio> {
     }
   }
 
+  List<Point> spotSeries(List<Frame> current) {
+    if (showQuotes && quotes[first] != null) return quotes[first]!;
+    if (historical && current.isNotEmpty) {
+      final bars = archive?.spotBars(first, replay ? current.last.stamp : null);
+      if (bars != null && bars.isNotEmpty) return bars;
+    }
+    return points(current);
+  }
+
   ChartData readChart(bool momentum) {
     final current = frames(first);
-    final series = !momentum && showQuotes && quotes[first] != null
-        ? quotes[first]!
-        : points(current, momentum);
+    final series = momentum ? points(current, true) : spotSeries(current);
     final archive = chartHistory[(first, momentum)];
     final available =
         series.isNotEmpty &&
@@ -1277,7 +1285,7 @@ class _CioState extends State<Cio> {
           p.sub,
         ),
       panel([dashboardChart(points(data, true), true)]),
-      panel([dashboardChart(prices, false)]),
+      panel([dashboardChart(spotSeries(data), false)]),
     ];
   }
 
