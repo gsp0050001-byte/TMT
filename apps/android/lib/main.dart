@@ -1235,7 +1235,7 @@ class _CioState extends State<Cio> {
                   ),
                   small,
                   text('ATM strike', 12, p.sub),
-                  fit(text('${fmt(f.atm)}  ·  11 strikes', 13)),
+                  fit(text(fmt(f.atm), 13)),
                 ],
               ),
             ),

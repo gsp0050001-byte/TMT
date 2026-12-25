@@ -45,6 +45,7 @@ void main() {
       await t.tap(find.text('Preview sample data'));
       await t.pumpAndSettle();
       expect(find.text('+42.86%'), findsOneWidget);
+      expect(find.textContaining('11 strikes'), findsNothing);
       await tap('ALL');
       await tap('NIFTY');
       await t.tap(find.byTooltip('Dark theme'));
