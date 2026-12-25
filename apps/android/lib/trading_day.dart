@@ -78,7 +78,12 @@ class TradingDay {
             ),
           );
         }
-        final frame = Frame(date, spot, strikes);
+        final frame = Frame(
+          date,
+          spot,
+          strikes,
+          premium: row.length > 3 && row[3] is List ? row[3] : null,
+        );
         if (strikes.length < 11 ||
             frame.center < 5 ||
             frame.center + 5 >= strikes.length)

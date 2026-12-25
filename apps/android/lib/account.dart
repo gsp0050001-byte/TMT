@@ -256,10 +256,10 @@ extension Account on _CioState {
         tile(
           Icons.info_outline,
           'About TMT CIO',
-          'Version 1.2.10',
+          'Version 1.2.11',
           () => sheet(
             'TMT CIO',
-            (_) => text('Market Intelligence • Android 1.2.10'),
+            (_) => text('Market Intelligence • Android 1.2.11'),
           ),
         ),
         tile(Icons.restart_alt, 'Restart introduction', '', () {

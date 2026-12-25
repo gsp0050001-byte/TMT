@@ -78,7 +78,33 @@ class Frame {
   final DateTime stamp;
   final double spot;
   final List<Strike> rows;
-  Frame(this.stamp, this.spot, this.rows);
+  final List? premium;
+  Frame(this.stamp, this.spot, this.rows, {this.premium});
+  double? get currentPremium {
+    final legs = rows[center];
+    if (legs.call.extra.isNotEmpty && legs.put.extra.isNotEmpty) {
+      return _sum(legs.call.extra.first, legs.put.extra.first);
+    }
+    return _premiumAt(1);
+  }
+
+  double? get openPremium => _premiumAt(3);
+  double? _premiumAt(int n) {
+    final values = premium;
+    if (values == null || values.length != 5 || values[0] != atm) return null;
+    return _sum(values[n], values[n + 1]);
+  }
+
+  double? _sum(dynamic a, dynamic b) =>
+      a is num && b is num && a.isFinite && b.isFinite && a > 0 && b > 0
+      ? (a + b).toDouble()
+      : null;
+  double? get decay => currentPremium == null || openPremium == null
+      ? null
+      : currentPremium! - openPremium!;
+  double? get decayPercent =>
+      decay == null ? null : decay! / openPremium! * 100;
+
   late final int center = rows.indexOf(
     rows.reduce(
       (a, b) => (a.price - spot).abs() < (b.price - spot).abs() ? a : b,
@@ -172,6 +198,7 @@ Frame decodeFrame(Map data) {
     receipt(data['ts']),
     (data['spot'] as num).toDouble(),
     rows,
+    premium: data["premium"] is List ? data["premium"] : null,
   );
   if (rows.length < 11 ||
       frame.center < 5 ||

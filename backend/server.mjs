@@ -14,6 +14,8 @@ export function create(env, identity, sendPush) {
   const db = new DatabaseSync(env.DB_PATH || "tmt.sqlite");
   db.exec(`
  pragma journal_mode=WAL;
+ create table if not exists option_opens(day text,i integer,expiry text,strike integer,ce real,pe real,primary key(day,i,expiry,strike));
+ create table if not exists option_closes(day text,i integer,expiry text,strike integer,ts integer,ce real,pe real,primary key(day,i,expiry,strike,ts));
  create table if not exists spot_minutes(day text,i integer,data blob,primary key(day,i));
  create table if not exists frames(day text,i integer,expiry text,slot integer,ts integer,data blob,primary key(day,i,expiry,slot));
  create table if not exists session_tail(day text,i integer,expiry text,ts integer,data blob,primary key(day,i,expiry));
@@ -81,11 +83,50 @@ export function create(env, identity, sendPush) {
       draining = false;
     }
   }
+  const opening = db.prepare('select ce,pe from option_opens where day=? and i=? and expiry=? and strike=?');
+  const closing = db.prepare('select ce,pe from option_closes where day=? and i=? and expiry=? and strike=? and ts=?');
+  const pendingOpen = new Set(), retryOpen = new Map();
+  const positive = v => Number.isFinite(v) && v>0;
+  function premium(f,atm,live=false) {
+    const day=dateIST(f.ts);
+    const key=[day,f.i,f.expiry,atm];
+    const row=f.rows.find(r=>r.strike_price===atm);
+    if(!row) return null;
+    const legs=[row.call_options,row.put_options];
+    const current=legs.map(l=>l.market_data.ltp);
+    const open=opening.get(...key);
+    const id=key.join('/');
+    if(live && !open && broker.token && !pendingOpen.has(id) && (retryOpen.get(id)||0)<=Date.now()
+       && legs.every(l=>typeof l.instrument_key==='string' && l.instrument_key.startsWith('NSE_FO|'))){
+      pendingOpen.add(id);
+      const token=broker.token;
+      const start=Date.parse(day+'T09:15:00+05:30');
+      // Do not delay or drop a live OI receipt while obtaining the session open.
+      Promise.all(legs.map(async leg=>{
+        const data=await broker.get('v3/historical-candle/intraday/'+encodeURIComponent(leg.instrument_key)+'/minutes/1',{},token);
+        return data.candles.find(c=>Date.parse(c[0])===start)?.[1];
+      })).then(values=>{
+        if(values.every(positive) && broker.token===token)
+          db.prepare('insert or ignore into option_opens values(?,?,?,?,?,?)').run(...key,...values);
+      }).catch(()=>{}).finally(()=>{
+        pendingOpen.delete(id);
+        if(retryOpen.size>256)retryOpen.clear();
+        retryOpen.set(id,Date.now()+60000);
+      });
+    }
+    if(!current.every(positive) && f.source==='upstox-5m-atm5'){
+      const old=closing.get(...key,f.ts);
+      if(old) return [atm,old.ce,old.pe,open?.ce,open?.pe];
+    }
+    return [atm,...current,open?.ce,open?.pe];
+  }
   function save(frame, rank) {
     const { i, expiry, ts, rows, spot } = frame;
     if (!indices[i]) return;
     const day = dateIST(ts);
     const readings = [metrics(rows, spot), metrics(rows, spot, true)];
+    const detail=premium(frame,readings[0][5],true);
+    if(detail.slice(1).some(positive)) frame.premium=detail;
     db.exec("BEGIN IMMEDIATE");
     try {
       const compressed = gzipSync(json(frame));
@@ -236,6 +277,10 @@ export function create(env, identity, sendPush) {
             const c=r.call_options.market_data,p=r.put_options.market_data;
             return [r.strike_price,c.oi,c.prev_oi,p.oi,p.prev_oi];
           })]);
+          if(q.get('premium')==='1') {
+            const atm=metrics(f.rows,f.spot)[5];
+            frames.at(-1).push(premium(f,atm));
+          }
           if(frames.length%8===0) await new Promise(done=>setImmediate(done));
         }
       }

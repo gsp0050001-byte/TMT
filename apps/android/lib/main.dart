@@ -12,6 +12,7 @@ import 'market.dart';
 import 'design.dart';
 import 'chart.dart';
 import 'chain.dart';
+import 'interest.dart';
 import 'welcome.dart';
 import 'package:url_launcher/url_launcher.dart';
 part 'connected.dart';
@@ -452,7 +453,7 @@ class _CioState extends State<Cio> {
     final id = ++dateRequest;
     final key = dayKey(date), rank = exp, latest = !past && closed;
     final query =
-        'day=$key&rank=$rank&latest=${latest ? 1 : 0}&scope=nse&ohlc=1';
+        'day=$key&rank=$rank&latest=${latest ? 1 : 0}&scope=nse&ohlc=1&premium=1';
     update(() {
       fetching = true;
       recordingError = null;
@@ -905,7 +906,10 @@ class _CioState extends State<Cio> {
             noRecords()
           else if (index == 3) ...[
             gap,
-            for (int i = 0; i < 2; i++) overview(i),
+            for (int i = 0; i < 2; i++) ...[
+              overview(i),
+              if (!sampleMode) ...insights(i),
+            ],
           ] else ...[
             pair(
               text('Expiry', 13, p.sub),
@@ -987,6 +991,54 @@ class _CioState extends State<Cio> {
       ),
       children: list,
     );
+  }
+
+  List<Widget> insights(int i) {
+    final list = frames(i);
+    final f = list.lastOrNull;
+    return [
+      PremiumCard(symbols[i], f),
+      if (f != null)
+        panel([
+          InterestChart(
+            f,
+            symbols[i],
+            key: ValueKey((i, dayKey(date), exp, replay)),
+            expand: () {
+              nav.currentState!.push(
+                MaterialPageRoute<void>(
+                  builder: (context) => ValueListenableBuilder<int>(
+                    valueListenable: chartRevision,
+                    builder: (context, _, child) {
+                      final latest = frames(i).lastOrNull;
+                      return Scaffold(
+                        appBar: AppBar(
+                          title: Text('${symbols[i]} • OI change'),
+                        ),
+                        body: SafeArea(
+                          child: latest == null
+                              ? const Center(child: Text('Data Unavailable'))
+                              : LayoutBuilder(
+                                  builder: (context, box) =>
+                                      SingleChildScrollView(
+                                        padding: const EdgeInsets.all(12),
+                                        child: InterestChart(
+                                          latest,
+                                          symbols[i],
+                                          height: max(190, box.maxHeight - 155),
+                                        ),
+                                      ),
+                                ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              );
+            },
+          ),
+        ]),
+    ];
   }
 
   Widget overview(int i) {
@@ -1284,6 +1336,7 @@ class _CioState extends State<Cio> {
           11,
           p.sub,
         ),
+      if (!sampleMode) ...insights(first),
       panel([dashboardChart(points(data, true), true)]),
       panel([dashboardChart(spotSeries(data), false)]),
     ];

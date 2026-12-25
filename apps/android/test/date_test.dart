@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:tmt_cio/main.dart';
+import 'package:tmt_cio/interest.dart';
 import 'package:tmt_cio/trading_day.dart';
 import 'package:tmt_cio/chart.dart';
 
@@ -23,6 +24,7 @@ Map recording(String date) {
                   for (int j = 0; j < 11; j++)
                     [100 + i * 100 + j, 14800, 10000, 18400 + k + i, 10000],
                 ],
+                [105 + i * 100, 60 + k, 40, 50, 50],
               ],
           ],
         },
@@ -144,6 +146,24 @@ void main() {
       expect(find.text('RECORDED'), findsOneWidget);
       await tap(find.byTooltip('Step forward'));
       expect(find.text('09:20 IST'), findsOneWidget);
+      final oi = find.byTooltip('View OI change chart');
+      await t.scrollUntilVisible(
+        oi,
+        110,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tap(oi);
+      expect(find.byTooltip('Reset OI view'), findsOneWidget);
+      await t.pump(const Duration(seconds: 2));
+      expect(
+        t
+            .widget<InterestChart>(find.byType(InterestChart))
+            .frame
+            .currentPremium,
+        101,
+      );
+      await t.pageBack();
+      await t.pumpAndSettle();
       await tap(find.text('Home'));
       await tap(find.text('BANKNIFTY'));
       for (final title in ['View CIO momentum chart', 'View spot chart']) {

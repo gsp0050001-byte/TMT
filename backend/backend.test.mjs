@@ -204,3 +204,25 @@ test("NSE-only collector leaves old SENSEX history intact and refuses new SENSEX
   assert.deepEqual(db.prepare('select i from frames order by i').all().map(r=>r.i),[0,1,2]);
   assert.equal(db.prepare('select hex(data) as value from frames where i=2').get().value,'AB');
 });
+
+test('premium uses 09:15 IST for the same expiry and strike and survives replay',async t=>{
+ const app=create({DB_PATH:':memory:',MARKET_PUBLIC_READ:'enabled',DEVICE_HISTORY:'enabled'});
+ t.after(()=>app.close());
+ await new Promise(done=>app.server.listen(0,'127.0.0.1',done));
+ const day='2025-02-03', ts=Date.parse(day+'T09:15:00+05:30'),expiry='2025-02-06';
+ const broker=app.broker;
+ broker.token='fixture';
+ broker.get=async path=>({candles:[[new Date(ts+60000).toISOString(),999],[new Date(ts).toISOString(),path.endsWith('/1')&&path.includes('CE')?65:45]]});
+ const chain=rows.map(r=>({...r,call_options:{instrument_key:'NSE_FO|CE',market_data:{...r.call_options.market_data,ltp:60}},put_options:{instrument_key:'NSE_FO|PE',market_data:{...r.put_options.market_data,ltp:30}}}));
+ const f={i:0,spot:105,expiry,ts,rows:chain};
+ app.save(f,0);
+ await new Promise(done=>setImmediate(done));
+ const next={...f,ts:ts+300000};
+ app.save(next,0);
+ assert.deepEqual(next.premium,[105,60,30,65,45]);
+ const other={...f,expiry:'2025-02-13',ts:ts+300000};
+ app.save(other,1);
+ assert.equal(other.premium[3],undefined);
+ const result=await(await fetch('http://127.0.0.1:'+app.server.address().port+'/live?day='+day+'&premium=1')).json();
+ assert.deepEqual(result.items[0].frames[0][3],[105,60,30,65,45]);
+});
