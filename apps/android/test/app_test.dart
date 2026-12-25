@@ -84,6 +84,9 @@ void main() {
       await t.pumpAndSettle();
     }
     await t.tap(find.text('Get Started'));
+    await t.pump();
+    expect(find.text('TMT CIO'), findsOneWidget);
+    expect(find.text('Home'), findsNothing);
     await t.pumpAndSettle();
     expect(prefs.getBool('ready'), true);
   });

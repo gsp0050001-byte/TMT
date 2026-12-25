@@ -6,7 +6,8 @@ import 'services.dart';
 class Welcome extends StatefulWidget {
   final int theme;
   final ValueChanged<int> setTheme;
-  final ValueChanged<bool> finish, push;
+  final VoidCallback finish;
+  final ValueChanged<bool> push;
   const Welcome(this.theme, this.setTheme, this.finish, this.push, {super.key});
   @override
   State<Welcome> createState() => _WelcomeState();
@@ -35,7 +36,7 @@ class _WelcomeState extends State<Welcome> {
       'Move through a sample session with synchronized spot prices, OI and momentum.',
       'Choose a palette for every screen. System follows your device.',
       'Enable Firebase market updates, or set local conditions in Alerts.',
-      'Sign in to sync your profile or continue as a guest.',
+      'Your local profile is ready. Personalize it in Settings.',
     ];
     return Padding(
       padding: const EdgeInsets.all(20),
@@ -44,7 +45,7 @@ class _WelcomeState extends State<Welcome> {
           pair(
             brand(p),
             TextButton(
-              onPressed: () => widget.finish(false),
+              onPressed: () => widget.finish(),
               child: const Text('Skip'),
             ),
           ),
@@ -143,11 +144,6 @@ class _WelcomeState extends State<Welcome> {
                                 : 'Firebase not configured',
                           ),
                         ),
-                      if (step == 7)
-                        TextButton(
-                          onPressed: () => widget.finish(true),
-                          child: const Text('Login or sign up'),
-                        ),
                     ],
                   ),
                 ),
@@ -180,7 +176,7 @@ class _WelcomeState extends State<Welcome> {
               Expanded(
                 child: FilledButton(
                   onPressed: () =>
-                      step == 7 ? widget.finish(false) : setState(() => step++),
+                      step == 7 ? widget.finish() : setState(() => step++),
                   child: Text(step == 7 ? 'Get Started' : 'Next'),
                 ),
               ),

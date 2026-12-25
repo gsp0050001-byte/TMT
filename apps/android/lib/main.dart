@@ -53,10 +53,8 @@ class _CioState extends State<Cio> {
   late bool full = prefs.getBool('full') ?? false;
   late int speed = prefs.getInt('speed') ?? 0,
       chartType = prefs.getInt('chart') ?? 0;
-  late String name =
-      db?.auth.currentUser?.userMetadata?['name'] ??
-      prefs.getString('name') ??
-      'Guest';
+  bool splash = true;
+  late Guest guest = Guest.load(prefs);
   int tab = 0,
       day = 14,
       tick = 0,
@@ -105,16 +103,7 @@ class _CioState extends State<Cio> {
     super.initState();
     authSub = db?.auth.onAuthStateChange.listen((event) {
       if (!mounted) return;
-      update(
-        () => name =
-            event.session?.user.userMetadata?['name'] ??
-            (event.session == null
-                ? prefs.getString('name') ?? 'Guest'
-                : 'Member'),
-      );
       unawaited(enterSession(event.session?.user.id));
-      if (event.event == AuthChangeEvent.passwordRecovery)
-        account(recover: true);
     });
   }
 
@@ -318,11 +307,36 @@ class _CioState extends State<Cio> {
               child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 760),
                 child: intro
-                    ? Welcome(theme, setTheme, (auth) {
+                    ? Welcome(theme, setTheme, () {
                         prefs.setBool('ready', true);
-                        update(() => intro = false);
-                        if (auth) account();
+                        update(() {
+                          intro = false;
+                          splash = true;
+                        });
                       }, togglePush)
+                    : splash
+                    ? TweenAnimationBuilder<double>(
+                        tween: Tween(begin: 0, end: 1),
+                        duration: const Duration(milliseconds: 1050),
+                        onEnd: () => update(() => splash = false),
+                        builder: (_, value, child) => Opacity(
+                          opacity: min(1.0, value * 2),
+                          child: Transform.scale(
+                            scale: .84 + .16 * value,
+                            child: child,
+                          ),
+                        ),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            logo(84),
+                            gap,
+                            text('TMT CIO', 26, p.ink),
+                            small,
+                            text('Market Intelligence', 13, p.green),
+                          ],
+                        ),
+                      )
                     : Column(
                         children: [
                           header(),
@@ -340,7 +354,7 @@ class _CioState extends State<Cio> {
               ),
             ),
           ),
-          bottomNavigationBar: intro
+          bottomNavigationBar: intro || splash
               ? null
               : Container(
                   decoration: BoxDecoration(

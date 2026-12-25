@@ -1,265 +1,26 @@
 part of 'main.dart';
 
 extension Account on _CioState {
-  String get email => db?.auth.currentUser?.email ?? '';
   Widget avatar() => IconButton(
     tooltip: 'Profile',
     onPressed: profile,
-    icon: CircleAvatar(
-      radius: 16,
-      backgroundColor: p.green.withAlpha(26),
-      child: text(
-        name.isEmpty ? 'G' : name.characters.first.toUpperCase(),
-        13,
-        p.green,
-      ),
-    ),
+    icon: guest.avatar(p, 16),
   );
-  void profile() {
-    String v = name;
-    sheet(
-      'Profile',
-      (set) => Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          text(name, 20),
-          text(email.isEmpty ? 'Local guest profile' : email, 13, p.sub),
-          gap,
-          TextFormField(
-            initialValue: name,
-            decoration: const InputDecoration(labelText: 'Display name'),
-            onChanged: (s) => v = s.trim(),
-          ),
-          gap,
-          FilledButton(
-            onPressed: () async {
-              if (v.isEmpty || v.length > 100) return;
-              try {
-                if (email.isEmpty) {
-                  await prefs.setString('name', v);
-                } else {
-                  await saveProfile(v);
-                }
-                update(() => name = v);
-                nav.currentState?.pop();
-              } catch (_) {
-                note('Profile update failed.');
-              }
-            },
-            child: const Text('Save profile'),
-          ),
-          if (email.isEmpty)
-            TextButton(
-              onPressed: () {
-                nav.currentState!.pop();
-                account();
-              },
-              child: const Text('Login or sign up'),
-            )
-          else ...[
-            TextButton(
-              onPressed: () {
-                nav.currentState!.pop();
-                account(recover: true);
-              },
-              child: const Text('Change password'),
-            ),
-            TextButton(
-              onPressed: () async {
-                if (pushConfigured && prefs.getBool('push') == true)
-                  await togglePush(false);
-                await db!.auth.signOut();
-                update(disconnect);
-                nav.currentState!.pop();
-              },
-              child: const Text('Log out'),
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-
+  void profile() => sheet(
+    'Edit Profile',
+    (_) => GuestEditor(guest, prefs, (value) => update(() => guest = value)),
+  );
   void policy(bool privacy) => sheet(
     privacy ? 'Privacy policy' : 'Terms & conditions',
     (_) => text(
       privacy
-          ? 'Your preferences and alert history stay on this device. Signing in sends account and profile information to Supabase. Your authenticated market server manages Upstox credentials and stores recordings, alert rules and history. Account preferences sync to Supabase. Opting into Firebase sends a device registration token to Google.'
+          ? 'Your display name and photo stay on this device. Your authenticated market server manages Upstox credentials and stores recordings, alert rules and history. Account preferences sync to Supabase. Opting into Firebase sends a device registration token to Google.'
           : 'This preview is for information and testing. Sample prices and illustrative Greeks are simulated. Verify all market data with your broker before making decisions. No orders are placed.',
       14,
       p.sub,
       FontWeight.w500,
     ),
   );
-  void account({bool recover = false}) {
-    bool signup = false, hidden = true, busy = false;
-    String address = email, password = '', message = '';
-    const redirect = String.fromEnvironment(
-      'AUTH_REDIRECT',
-      defaultValue: 'com.tmtcio.app://auth-callback',
-    );
-    nav.currentState!.push(
-      MaterialPageRoute(
-        builder: (ctx) => StatefulBuilder(
-          builder: (ctx, set) {
-            Future<void> submit(String kind) async {
-              if (busy || db == null) return;
-              if (kind != 'google' &&
-                  !recover &&
-                  !RegExp(r'^[^@ ]+@[^@ ]+\.[^@ ]+$').hasMatch(address)) {
-                set(() => message = 'Enter a valid email address.');
-                return;
-              }
-              if (kind == 'submit' && password.length < 6) {
-                set(() => message = 'Enter at least six characters.');
-                return;
-              }
-              set(() {
-                busy = true;
-                message = '';
-              });
-              try {
-                final auth = db!.auth;
-                if (kind == 'google') {
-                  await auth.signInWithOAuth(
-                    OAuthProvider.google,
-                    redirectTo: redirect,
-                  );
-                } else if (kind == 'forgot') {
-                  await auth.resetPasswordForEmail(
-                    address,
-                    redirectTo: redirect,
-                  );
-                  message = 'Check your email for the reset link.';
-                } else if (recover) {
-                  await auth.updateUser(UserAttributes(password: password));
-                } else if (signup) {
-                  await auth.signUp(
-                    email: address,
-                    password: password,
-                    emailRedirectTo: redirect,
-                  );
-                  message = 'Check your email to verify your account.';
-                } else {
-                  await auth.signInWithPassword(
-                    email: address,
-                    password: password,
-                  );
-                }
-                if (kind == 'submit' &&
-                    auth.currentSession != null &&
-                    ctx.mounted) {
-                  Navigator.pop(ctx);
-                }
-              } on AuthException catch (e) {
-                message = e.message;
-              } catch (_) {
-                message = 'Unable to connect. Please try again.';
-              }
-              if (ctx.mounted) set(() => busy = false);
-            }
-
-            return Scaffold(
-              appBar: AppBar(title: brand(p)),
-              body: SafeArea(
-                child: ListView(
-                  padding: const EdgeInsets.all(20),
-                  children: [
-                    text(
-                      recover
-                          ? 'New password'
-                          : signup
-                          ? 'Create account'
-                          : 'Welcome back',
-                      24,
-                    ),
-                    gap,
-                    if (db == null)
-                      panel([
-                        text('Account services unavailable', 15),
-                        gap,
-                        text(
-                          'This build has no configured Supabase connection. Return to your guest workspace to explore sample data.',
-                          14,
-                          p.sub,
-                        ),
-                      ])
-                    else ...[
-                      if (!recover) ...[
-                        segments(
-                          ['Login', 'Sign up'],
-                          signup ? 1 : 0,
-                          (i) => set(() => signup = i == 1),
-                        ),
-                        gap,
-                        TextFormField(
-                          initialValue: email,
-                          onChanged: (s) => address = s.trim(),
-                          keyboardType: TextInputType.emailAddress,
-                          decoration: const InputDecoration(labelText: 'Email'),
-                        ),
-                        gap,
-                      ],
-                      TextField(
-                        obscureText: hidden,
-                        onChanged: (s) => password = s,
-                        decoration: InputDecoration(
-                          labelText: 'Password',
-                          suffixIcon: IconButton(
-                            tooltip: 'Show or hide password',
-                            onPressed: () => set(() => hidden = !hidden),
-                            icon: Icon(
-                              hidden
-                                  ? Icons.visibility_outlined
-                                  : Icons.visibility_off_outlined,
-                            ),
-                          ),
-                        ),
-                      ),
-                      gap,
-                      if (message.isNotEmpty) text(message, 13, p.sub),
-                      if (busy)
-                        const LinearProgressIndicator()
-                      else
-                        FilledButton(
-                          onPressed: () => submit('submit'),
-                          child: Text(
-                            recover
-                                ? 'Update password'
-                                : signup
-                                ? 'Sign up'
-                                : 'Login',
-                          ),
-                        ),
-                      if (!recover) ...[
-                        TextButton(
-                          onPressed: () => submit('forgot'),
-                          child: const Text('Forgot password?'),
-                        ),
-                        OutlinedButton(
-                          onPressed: () => submit('google'),
-                          child: const Text('Continue with Google'),
-                        ),
-                      ],
-                    ],
-                    TextButton(
-                      onPressed: () => policy(true),
-                      child: const Text('Privacy policy'),
-                    ),
-                    TextButton(
-                      onPressed: () => policy(false),
-                      child: const Text('Terms & conditions'),
-                    ),
-                  ],
-                ),
-              ),
-            );
-          },
-        ),
-      ),
-    );
-  }
-
   Future<void> togglePush(bool v) async {
     try {
       await notifications(
@@ -299,7 +60,7 @@ extension Account on _CioState {
             !configured
                 ? origin.isEmpty
                       ? 'Market server not configured in this build.'
-                      : 'Sign in to use market data.'
+                      : 'Market access unavailable.'
                 : 'Service • $brokerStatus',
             14,
             p.sub,
@@ -380,18 +141,52 @@ extension Account on _CioState {
     );
     return [
       panel([
-        ListTile(
-          leading: avatar(),
-          title: Text(name),
-          subtitle: Text(email.isEmpty ? 'Guest • Manage profile' : email),
-          trailing: const Icon(Icons.chevron_right),
-          onTap: profile,
+        Row(
+          children: [
+            guest.avatar(p, 30),
+            const SizedBox(width: 16),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    guest.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 19,
+                      fontWeight: FontWeight.w700,
+                      color: p.ink,
+                    ),
+                  ),
+                  small,
+                  Row(
+                    children: [
+                      Icon(
+                        Icons.phone_android_rounded,
+                        size: 14,
+                        color: p.green,
+                      ),
+                      space,
+                      text('Local Profile', 12, p.sub),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ],
         ),
-        const Divider(),
-        text('Appearance', 14),
         gap,
-        segments(modes, theme, setTheme),
+        SizedBox(
+          width: double.infinity,
+          child: FilledButton.tonalIcon(
+            onPressed: profile,
+            icon: const Icon(Icons.edit_outlined, size: 17),
+            label: const Text('Edit Profile'),
+          ),
+        ),
       ]),
+      panel([text('Appearance', 14), gap, segments(modes, theme, setTheme)]),
       panel([
         text('Workspace', 12, p.sub),
         pref(
@@ -456,11 +251,11 @@ extension Account on _CioState {
         tile(
           Icons.info_outline,
           'About TMT CIO',
-          'Version 1.2.0',
+          'Version 1.2.1',
           () => sheet(
             'TMT CIO',
             (_) => text(
-              'Market Intelligence • Android 1.2.0\nCIO = 100 × (put Δ − call Δ) / max(|put Δ|, |call Δ|). Based on ATM ±5.',
+              'Market Intelligence • Android 1.2.1\nCIO = 100 × (put Δ − call Δ) / max(|put Δ|, |call Δ|). Based on ATM ±5.',
             ),
           ),
         ),
@@ -474,4 +269,150 @@ extension Account on _CioState {
       ]),
     ];
   }
+}
+
+class Guest {
+  static const fallback = 'Guest User';
+  final String name;
+  final Uint8List? photo;
+  Guest(String display, this.photo)
+    : name = display.trim().isEmpty ? fallback : display.trim();
+  factory Guest.load(SharedPreferences prefs) {
+    final saved = prefs.getString('localGuest');
+    if (saved != null) {
+      try {
+        final data = jsonDecode(saved) as Map;
+        return Guest(
+          data['name'],
+          data['photo'] == null ? null : base64Decode(data['photo']),
+        );
+      } on Exception {
+        return Guest(fallback, null);
+      }
+    }
+    final old = prefs.getString('name');
+    return Guest(old == null || old == 'Guest' ? fallback : old, null);
+  }
+  Future<bool> save(SharedPreferences prefs) => prefs.setString(
+    'localGuest',
+    jsonEncode({
+      'name': name,
+      if (photo != null) 'photo': base64Encode(photo!),
+    }),
+  );
+
+  Widget avatar(InkSet p, double radius) {
+    final fallbackIcon = name == fallback
+        ? Icon(Icons.person_rounded, size: radius * 1.4, color: Colors.white)
+        : Text(
+            name.characters.first.toUpperCase(),
+            style: TextStyle(
+              color: Colors.white,
+              fontSize: radius,
+              fontWeight: FontWeight.w700,
+            ),
+          );
+    return Semantics(
+      label: name,
+      image: true,
+      child: Container(
+        height: radius * 2,
+        width: radius * 2,
+        clipBehavior: Clip.antiAlias,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [p.green, const Color(0xff123451)],
+          ),
+        ),
+        child: photo == null
+            ? Center(child: fallbackIcon)
+            : Image.memory(
+                photo!,
+                fit: BoxFit.cover,
+                errorBuilder: (_, __, ___) => Center(child: fallbackIcon),
+              ),
+      ),
+    );
+  }
+}
+
+class GuestEditor extends StatefulWidget {
+  final Guest guest;
+  final SharedPreferences prefs;
+  final ValueChanged<Guest> saved;
+  const GuestEditor(this.guest, this.prefs, this.saved, {super.key});
+  @override
+  State<GuestEditor> createState() => _GuestEditorState();
+}
+
+class _GuestEditorState extends State<GuestEditor> {
+  late String name = widget.guest.name;
+  late Uint8List? photo = widget.guest.photo;
+  bool busy = false;
+  String? error;
+  Future<void> action(bool pick) async {
+    setState(() {
+      busy = true;
+      error = null;
+    });
+    try {
+      if (pick) {
+        final bytes = await const MethodChannel(
+          'com.tmtcio.app/profile',
+        ).invokeMethod<Uint8List>('pickPhoto');
+        if (bytes != null && mounted) photo = bytes;
+      } else {
+        final value = Guest(name, photo);
+        if (!await value.save(widget.prefs)) throw Exception();
+        widget.saved(value);
+        if (mounted) Navigator.pop(context);
+      }
+    } catch (_) {
+      error = pick
+          ? 'Could not open this photo. Try another image.'
+          : 'Could not save profile. Try again.';
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      Center(child: Guest(name, photo).avatar(colors(context), 44)),
+      small,
+      TextButton.icon(
+        onPressed: busy ? null : () => action(true),
+        icon: const Icon(Icons.photo_library_outlined),
+        label: Text(photo == null ? 'Choose from gallery' : 'Change photo'),
+      ),
+      if (photo != null)
+        TextButton(
+          onPressed: busy ? null : () => setState(() => photo = null),
+          child: const Text('Remove photo'),
+        ),
+      gap,
+      TextFormField(
+        initialValue: widget.guest.name,
+        enabled: !busy,
+        maxLength: 40,
+        decoration: const InputDecoration(
+          labelText: 'Display name',
+          hintText: Guest.fallback,
+        ),
+        onChanged: (v) => setState(() => name = v),
+      ),
+      if (error != null)
+        Text(error!, style: TextStyle(color: colors(context).red)),
+      gap,
+      FilledButton(
+        onPressed: busy ? null : () => action(false),
+        child: const Text('Save profile'),
+      ),
+    ],
+  );
 }

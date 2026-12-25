@@ -151,7 +151,7 @@ extension Connected on _CioState {
 
   Future<void> browseRecords() async {
     if (!configured) {
-      note('Sign in to a configured recording service.');
+      note('Recording service unavailable.');
       return;
     }
     final i = first;

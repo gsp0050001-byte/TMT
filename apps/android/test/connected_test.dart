@@ -52,10 +52,10 @@ void main() {
       }
 
       await tap(find.byTooltip('Profile'));
-      await tap(find.text('Login or sign up'));
-      expect(find.text('Account services unavailable'), findsOneWidget);
-      await t.pageBack();
-      await t.pumpAndSettle();
+      expect(find.text('Login or sign up'), findsNothing);
+      await t.enterText(find.byType(TextFormField).last, 'Asha');
+      await tap(find.text('Save profile'));
+      expect(Guest.load(prefs).name, 'Asha');
       await tap(find.text('Replay'));
       await tap(find.byTooltip('Play'));
       await t.pump(const Duration(seconds: 2));

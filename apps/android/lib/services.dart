@@ -16,13 +16,6 @@ Future<void> initialize() async {
   }
 }
 
-Future<void> saveProfile(String name) async {
-  final client = db!;
-  final id = client.auth.currentUser!.id;
-  await client.from('profiles').upsert({'id': id, 'name': name});
-  await client.auth.updateUser(UserAttributes(data: {'name': name}));
-}
-
 const origin = String.fromEnvironment('MARKET_ORIGIN');
 bool get configured =>
     origin.startsWith('https://') && db?.auth.currentSession != null;
