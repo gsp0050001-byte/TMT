@@ -25,48 +25,58 @@ Copy-Item "$proxy\Caddyfile" $backup
 Write-Output "Backup $backup"
 $marker="$dir\public-read.enabled"
 $prior=Test-Path $marker
-function Stop-TmtBackend {
-    Stop-ScheduledTask -TaskName $task
-    for ($i=0; $i -lt 20; $i++) {
-        if ((Get-ScheduledTask -TaskName $task).State -ne 'Running') {return}
-        Start-Sleep -Milliseconds 500
-    }
-    throw 'TMT task still running'
-}
-Stop-TmtBackend
-try {
-    foreach ($name in $files.Keys) {Copy-Item -LiteralPath $files[$name] -Destination "$dir\$name" -Force}
-    if (!$prior) {New-Item -ItemType File -Path $marker | Out-Null}
-    Start-ScheduledTask -TaskName $task
-    for ($i=0; $i -lt 20; $i++) {
+function Stop-TmtService($name,$port) {
+    Stop-ScheduledTask -TaskName $name
+    for ($i=0; $i -lt 45; $i++) {
+        if ((Get-ScheduledTask -TaskName $name).State -ne 'Running' -and
+            !(Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction SilentlyContinue)) {return}
         Start-Sleep -Seconds 1
-        $result=& curl.exe --noproxy '*' --max-time 2 --silent --fail http://127.0.0.1:17321/health
-        if ($LASTEXITCODE -eq 0 -and ($result | ConvertFrom-Json).ok) {
-            $status=& curl.exe --noproxy '*' --max-time 5 -s -o NUL -w '%{http_code}' http://127.0.0.1:17321/live?day=2025-01-01
-            if ($status -ne '200') {throw 'Anonymous read test failed'}
-            Stop-ScheduledTask -TaskName $https
-            Start-Sleep -Seconds 3
-            Copy-Item $source "$proxy\Caddyfile" -Force
-            Start-ScheduledTask -TaskName $https
-            Start-Sleep -Seconds 6
-            $listener=Get-NetTCPConnection -State Listen -LocalPort 8000
-            if ((Get-Process -Id $listener[0].OwningProcess).Path -ne "$proxy\caddy.exe") {throw 'Caddy not listening'}
-            Set-NetFirewallRule -Name $https -RemoteAddress Any
-            Write-Output 'Public read enabled. Check HTTPS from mobile after AWS rule update.'
+    }
+    throw "Port $port still busy. No process was forcibly terminated."
+}
+function Start-TmtService($name,$port,$exe) {
+    for ($i=0; $i -lt 45; $i++) {
+        if (($i % 10) -eq 0 -and (Get-ScheduledTask -TaskName $name).State -ne 'Running') {
+            Start-ScheduledTask -TaskName $name
+        }
+        Start-Sleep -Seconds 1
+        $listener=@(Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction SilentlyContinue)
+        if ($listener.Count -gt 0) {
+            if ((Get-Process -Id $listener[0].OwningProcess).Path -ne $exe) {throw "Unexpected listener on $port"}
+            Write-Host "$name listening on $port"
             return
         }
     }
-    throw 'Startup failed'
+    throw "$name startup timed out"
+}
+$changed=$false
+& "$dir\node.exe" --check "$PSScriptRoot\check-public.mjs"
+if ($LASTEXITCODE) {throw 'Missing verification script'}
+Stop-TmtService $task 17321
+try {
+    foreach ($name in $files.Keys) {Copy-Item -LiteralPath $files[$name] -Destination "$dir\$name" -Force}
+    if (!$prior) {New-Item -ItemType File -Path $marker | Out-Null}
+    Start-TmtService $task 17321 "$dir\node.exe"
+    & "$dir\node.exe" "$PSScriptRoot\check-public.mjs"
+    if ($LASTEXITCODE) {throw 'Local market checks failed. See HTTP results above.'}
+    $changed=$true
+    Stop-TmtService $https 8000
+    Copy-Item $source "$proxy\Caddyfile" -Force
+    Start-TmtService $https 8000 "$proxy\caddy.exe"
+    Set-NetFirewallRule -Name $https -RemoteAddress Any
+    Write-Output 'Public read enabled. Check HTTPS from mobile after AWS rule update.'
 } catch {
-    $ErrorActionPreference='Continue'
-    Set-NetFirewallRule -Name $https -RemoteAddress $oldAddress
-    Stop-ScheduledTask -TaskName $https
-    Start-Sleep -Seconds 3
-    Copy-Item "$backup\Caddyfile" $proxy -Force
-    Start-ScheduledTask -TaskName $https
-    Stop-TmtBackend
-    foreach ($name in $files.Keys) { Copy-Item "$backup\$name" $dir -Force }
+    $failure=$_
+    Write-Warning "Update failed. Restoring from $backup"
+    if ($changed) {
+        Set-NetFirewallRule -Name $https -RemoteAddress $oldAddress
+        Stop-TmtService $https 8000
+        Copy-Item "$backup\Caddyfile" $proxy -Force
+    }
+    Stop-TmtService $task 17321
+    foreach ($name in $files.Keys) {Copy-Item "$backup\$name" $dir -Force}
     if (!$prior -and (Test-Path $marker)) {Remove-Item -LiteralPath $marker}
-    Start-ScheduledTask -TaskName $task
-    throw
+    try {Start-TmtService $task 17321 "$dir\node.exe"}
+    finally {if ($changed) {Start-TmtService $https 8000 "$proxy\caddy.exe"}}
+    throw $failure
 }
