@@ -15,6 +15,7 @@ export function create(env, identity, sendPush) {
   db.exec(`
  pragma journal_mode=WAL;
  create table if not exists frames(day text,i integer,expiry text,slot integer,ts integer,data blob,primary key(day,i,expiry,slot));
+ create table if not exists session_tail(day text,i integer,expiry text,ts integer,data blob,primary key(day,i,expiry));
  create table if not exists devices(token text primary key,uid text);
  create table if not exists rules(uid text primary key,data text);
  create table if not exists events(id integer primary key,uid text,ts integer,body text);
@@ -85,6 +86,9 @@ export function create(env, identity, sendPush) {
     const readings = [metrics(rows, spot), metrics(rows, spot, true)];
     db.exec("BEGIN IMMEDIATE");
     try {
+      const compressed = gzipSync(json(frame));
+      db.prepare("insert into session_tail values (?,?,?,?,?) on conflict(day,i,expiry) do update set ts=excluded.ts,data=excluded.data where excluded.ts>session_tail.ts")
+        .run(day,i,expiry,ts,compressed);
       // Save one real receipt per five-minute interval, never fill gaps.
       db.prepare("insert or ignore into frames values (?,?,?,?,?,?)").run(
         day,
@@ -92,7 +96,7 @@ export function create(env, identity, sendPush) {
         expiry,
         Math.floor(ts / 300000),
         ts,
-        gzipSync(json(frame)),
+        compressed,
       );
       for (const { uid, data } of db.prepare("select * from rules").all()) {
         if (!members.has(uid)) continue;
@@ -152,6 +156,61 @@ export function create(env, identity, sendPush) {
     });
     if (res.ok) return (await res.json()).id;
   }
+  const holidays = new Map();
+  async function holidayOn(day) {
+    if ((env.MARKET_HOLIDAYS || "").split(",").includes(day)) return true;
+    if (holidays.has(day)) return holidays.get(day);
+    if (env.UPSTOX_CALENDAR !== "enabled") return false;
+    try {
+      const response = await fetch("https://api.upstox.com/v2/market/holidays/" + day,
+        { redirect: "error", signal: AbortSignal.timeout(3000) });
+      if (!response.ok) return false;
+      const result = await response.json();
+      if (!Array.isArray(result.data)) return false;
+      const closed = result.data.some(item => item.date === day &&
+        item.holiday_type === "TRADING_HOLIDAY" &&
+        ["NSE","BSE"].every(x => item.closed_exchanges?.includes(x)));
+      if (holidays.size >= 365) holidays.clear();
+      holidays.set(day,closed);
+      return closed;
+    } catch { return false; }
+  }
+  // A single exchange day, only the fields used by the dashboard. Keep
+  // the original five-minute recording API and access policy intact.
+  async function session(q, reply) {
+    const requested = q.get("day"), today = dateIST(Date.now());
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(requested) || requested > today ||
+        !Number.isFinite(Date.parse(requested)) || dateIST(Date.parse(requested)) !== requested)
+      return reply("Invalid trading date", 400);
+    let day = requested;
+    if (requested === today && q.get("latest") === "1")
+      day = db.prepare("select max(day) as day from frames where day<=?").get(today).day || today;
+    const rank = q.get("rank") === "1" ? 1 : 0;
+    const items = [];
+    for (let i=0;i<3;i++) {
+      const dates = db.prepare("select distinct expiry from frames where day=? and i=? order by expiry")
+        .all(day,i).map(r=>r.expiry);
+      const expiry = dates[rank];
+      const frames = [];
+      if (expiry) {
+        const rows = db.prepare("select ts,data from frames where day=? and i=? and expiry=? order by ts limit 288").all(day,i,expiry);
+        const last = db.prepare("select ts,data from session_tail where day=? and i=? and expiry=?").get(day,i,expiry);
+        if (last && last.ts > rows.at(-1)?.ts) rows.push(last);
+        for (const row of rows) {
+          const f = JSON.parse(gunzipSync(row.data));
+          if(f.i !== i || f.expiry !== expiry || dateIST(f.ts)!==day) continue;
+          frames.push([f.ts,f.spot,f.rows.map(r=>{
+            const c=r.call_options.market_data,p=r.put_options.market_data;
+            return [r.strike_price,c.oi,c.prev_oi,p.oi,p.prev_oi];
+          })]);
+          if(frames.length%8===0) await new Promise(done=>setImmediate(done));
+        }
+      }
+      items.push({dates,frames});
+    }
+    const holiday = day !== requested || !items.some(item=>item.dates.length) ? await holidayOn(requested) : false;
+    return reply({day,items,holiday});
+  }
   const server = createServer(async (req, res) => {
     res.setHeader("Cache-Control", "no-store");
     res.setHeader("Referrer-Policy", "no-referrer");
@@ -206,6 +265,10 @@ export function create(env, identity, sendPush) {
         if (req.method !== "GET") return reply("GET required", 405);
         if (!allowed(req.headers.authorization, env.MARKET_DEVICE_HASHES))
           return reply("Device access denied", 403);
+        if (q.has("day")) {
+          if (env.DEVICE_HISTORY !== "enabled") return reply("Recordings disabled",403);
+          return await session(q,reply);
+        }
         return stream(res, broker, q.get("rank") === "1" ? 1 : 0);
       }
       const uid = await (identity || user)(req.headers.authorization);
@@ -338,6 +401,7 @@ export function create(env, identity, sendPush) {
           }),
         });
       }
+      if (path === "/day") return await session(q,reply);
       if (path === "/sessions")
         return reply(
           db

@@ -56,6 +56,9 @@ void main() {
       await t.enterText(find.byType(TextFormField).last, 'Asha');
       await tap(find.text('Save profile'));
       expect(Guest.load(prefs).name, 'Asha');
+      await t.pumpAndSettle();
+      await t.tap(find.text('Preview sample data'));
+      await t.pumpAndSettle();
       await tap(find.text('Replay'));
       await tap(find.byTooltip('Play'));
       await t.pump(const Duration(seconds: 2));
@@ -78,10 +81,7 @@ void main() {
       await t.drag(find.byType(ListView).first, const Offset(0, -420));
       await t.pumpAndSettle();
       await tap(find.text('Upstox'));
-      expect(
-        find.text('Connect live feed'),
-        findsOneWidget,
-      );
+      expect(find.text('Connect live feed'), findsOneWidget);
       await t.tapAt(const Offset(25, 60));
       await t.pumpAndSettle();
       await tap(find.text('Restart introduction'));

@@ -117,3 +117,39 @@ test("one broker collector records fresh open-session chains only and discards i
   assert.equal(b.token, undefined);
   assert.deepEqual(b.frames, {});
 });
+
+test("device history requires opt-in and isolates day, rank and index including the last real receipt",async t=>{
+  const {createHash}=await import('node:crypto');
+  const key='tmt_'+'b'.repeat(64);
+  const env={DB_PATH:':memory:',MARKET_DEVICE_HASHES:createHash('sha256').update(key).digest('hex')};
+  const app=create(env);
+  t.after(()=>app.close());
+  await new Promise(done=>app.server.listen(0,'127.0.0.1',done));
+  const get=(day,rank=0)=>fetch('http://127.0.0.1:'+app.server.address().port+'/live?day='+day+'&rank='+rank,{headers:{Authorization:'Bearer '+key}});
+  const day='2025-02-03',ts=Date.parse(day+'T09:15:00+05:30');
+  assert.equal((await get(day)).status,403);
+  env.DEVICE_HISTORY='enabled';
+  assert.equal((await get('2999-12-01')).status,400);
+  for (const delta of [0,15000])app.save({i:1,ts:ts+delta,spot:105,expiry:'2025-02-06',rows},0);
+  const data=await(await get(day)).json();
+  assert.deepEqual(data.items.map(i=>i.frames.length),[0,2,0]);
+  assert.equal(data.items[1].frames[1][0],ts+15000);
+  assert.deepEqual(data.items[1].frames[1][2][0],[100,5800,1000,9400,1000]);
+  for(const [d,r] of [[day,1],['2025-02-04',0]])
+    assert.equal((await(await get(d,r)).json()).items[1].frames.length,0);
+});
+
+test("closed session fallback reports its original date and confirmed holiday", async t=>{
+  const app=create({DB_PATH:':memory:',ADMIN_IDS:'admin',UPSTOX_CALENDAR:'enabled'},async()=>'admin');
+  await new Promise(done=>app.server.listen(0,'127.0.0.1',done));
+  t.after(()=>app.close());
+  const today=dateIST(Date.now()), prev=dateIST(Date.now()-86400000);
+  app.save({ts:Date.now()-86400000,spot:105,rows,i:0,expiry:prev},0);
+  const realFetch=global.fetch;
+  t.mock.method(global,'fetch',async()=>Response.json({data:[{date:today,holiday_type:'TRADING_HOLIDAY',closed_exchanges:['NSE','BSE']}]}));
+  const r=await realFetch('http://127.0.0.1:'+app.server.address().port+'/day?latest=1&day='+today);
+  const session=await r.json();
+  assert.equal(session.day,prev);
+  assert.equal(session.holiday,true);
+  assert.equal(session.items[0].frames.length,1);
+});

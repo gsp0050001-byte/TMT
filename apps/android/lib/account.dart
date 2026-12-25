@@ -248,8 +248,7 @@ extension Account on _CioState {
           symbols,
           prefs.getInt('index') ?? 0,
           (i) {
-            liveIndex = i;
-            replayIndex = i;
+            pickIndex(i);
           },
         ),
         pref(
@@ -303,11 +302,11 @@ extension Account on _CioState {
         tile(
           Icons.info_outline,
           'About TMT CIO',
-          'Version 1.2.4',
+          'Version 1.2.5',
           () => sheet(
             'TMT CIO',
             (_) => text(
-              'Market Intelligence • Android 1.2.4\nCIO = 100 × (put Δ − call Δ) / max(|put Δ|, |call Δ|). Based on ATM ±5.',
+              'Market Intelligence • Android 1.2.5\nCIO = 100 × (put Δ − call Δ) / max(|put Δ|, |call Δ|). Based on ATM ±5.',
             ),
           ),
         ),

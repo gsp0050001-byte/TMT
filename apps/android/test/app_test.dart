@@ -41,6 +41,9 @@ void main() {
         await t.pumpAndSettle();
       }
 
+      await t.pumpAndSettle();
+      await t.tap(find.text('Preview sample data'));
+      await t.pumpAndSettle();
       expect(find.text('+42.86%'), findsOneWidget);
       await tap('ALL');
       await tap('NIFTY');
@@ -76,7 +79,7 @@ void main() {
       await tap('System');
       expect(prefs.getInt('theme'), 0);
       await tap('Home');
-      await tap('Live Market');
+      expect(find.text('Market Replay'), findsNothing);
       expect(find.text('+42.86%'), findsOneWidget);
     });
   }

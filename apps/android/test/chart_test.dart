@@ -37,6 +37,9 @@ void main() {
         });
         await t.pumpWidget(Cio(await SharedPreferences.getInstance()));
         await t.pumpAndSettle();
+        await t.pumpAndSettle();
+        await t.tap(find.text('Preview sample data'));
+        await t.pumpAndSettle();
         final icon = find.byTooltip(
           momentum ? 'View CIO momentum chart' : 'View spot chart',
         );

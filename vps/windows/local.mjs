@@ -1,5 +1,5 @@
 import { randomBytes, createHash } from "node:crypto";
-import { writeFileSync, readFileSync } from "node:fs";
+import { existsSync, writeFileSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 // Never inherit another application's broker, database or authentication settings.
@@ -20,6 +20,8 @@ if (process.argv[2] === "init") {
   if (![UPSTOX_VAULT_KEY,MARKET_DEVICE_HASHES].every(v=>/^[a-f0-9]{64}$/.test(v)))
     throw Error("Invalid TMT configuration");
   Object.assign(process.env,{UPSTOX_VAULT_KEY,MARKET_DEVICE_HASHES,
+    DEVICE_HISTORY:existsSync(resolve("device-history.enabled"))?"enabled":"disabled",
+    UPSTOX_CALENDAR:"enabled",
     DB_PATH:resolve("data","tmt.sqlite"), BIND:"127.0.0.1", PORT:"17321"});
   if (process.argv[2] === "token") {
     process.argv.pop();

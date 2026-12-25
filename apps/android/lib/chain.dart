@@ -47,10 +47,12 @@ class CioChain extends StatelessWidget {
   final bool sampleMode, replay;
   final DateTime clock;
   final String scope;
+  final String sourceLabel;
   const CioChain(
     this.session,
     this.clock,
     this.scope, {
+    this.sourceLabel = 'Upstox',
     required this.sampleMode,
     required this.replay,
     super.key,
@@ -67,7 +69,7 @@ class CioChain extends StatelessWidget {
         ? (replay ? 'Sample replay' : 'Sample data')
         : replay
         ? 'Recorded replay'
-        : 'Upstox';
+        : sourceLabel;
     final slots =
         session.rows.keys
             .where((k) => session.rows[k]!.any((v) => v != null))
@@ -128,8 +130,8 @@ class CioChain extends StatelessWidget {
       );
     }
 
-    return ListView(
-      padding: const EdgeInsets.all(12),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         pair(
           text('CIO Chain', 22, p.ink, FontWeight.w800),

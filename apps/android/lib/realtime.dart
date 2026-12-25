@@ -20,6 +20,31 @@ class DeviceFeed {
     return DeviceFeed(url, code.trim());
   }
 
+  Future<Map> recordings(String query) async {
+    final client = http.Client();
+    try {
+      final req = http.Request('GET', server.resolve('/live?$query'))
+        ..followRedirects = false
+        ..headers['Authorization'] = 'Bearer $_code';
+      final response = await client
+          .send(req)
+          .timeout(const Duration(seconds: 12));
+      if (response.statusCode == 403) throw const AccessDenied();
+      if (response.statusCode != 200 ||
+          response.headers['content-type']?.startsWith('application/json') !=
+              true)
+        throw const FormatException('Recording service unavailable');
+      return jsonDecode(
+            await response.stream.bytesToString().timeout(
+              const Duration(seconds: 25),
+            ),
+          )
+          as Map;
+    } finally {
+      client.close();
+    }
+  }
+
   void close() {
     _client?.close();
     _client = null;

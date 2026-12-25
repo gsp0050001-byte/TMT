@@ -48,6 +48,9 @@ void main() {
       });
     }
 
+    await t.pumpAndSettle();
+    await t.tap(find.text('Preview sample data'));
+    await t.pumpAndSettle();
     await snap('Warmup');
     await t.pump(const Duration(milliseconds: 300));
     await snap('White');
