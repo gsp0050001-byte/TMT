@@ -21,7 +21,7 @@ class _WelcomeState extends State<Welcome> {
     const titles = [
       'Welcome to TMT CIO',
       'Understand CIO market sentiment',
-      'Explore the option chain',
+      'Compare the CIO Chain',
       'Discover trading charts',
       'Replay a market session',
       'Personalize your theme',
@@ -31,7 +31,7 @@ class _WelcomeState extends State<Welcome> {
     const body = [
       'Market Intelligence for NIFTY, BANKNIFTY and SENSEX. Explore sample sessions before connecting Upstox.',
       'Compare put and call OI changes across 11 strikes. At +20% or higher sentiment is positive. At −20% or lower it is negative.',
-      'Swipe to compare Greeks and volume. Tap a strike to see both sides together.',
+      'Compare CIO percentages for NIFTY 50, BANK NIFTY and SENSEX in 15-minute intervals.',
       'Pinch to zoom, drag to pan and tap to inspect a price. Switch between lines and candles.',
       'Move through a sample session with synchronized spot prices, OI and momentum.',
       'Choose a palette for every screen. System follows your device.',

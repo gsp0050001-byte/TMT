@@ -1,301 +1,195 @@
 import 'package:flutter/material.dart';
-import 'market.dart';
 import 'design.dart';
+import 'market.dart';
 
-class Chain extends StatefulWidget {
-  final Frame frame;
-  const Chain(this.frame, {super.key});
-  @override
-  State<Chain> createState() => _ChainState();
+typedef Reading = ({DateTime at, double value});
+
+class CioSession {
+  DateTime? day;
+  final rows = <int, List<Reading?>>{};
+  final _expiry = <int, String>{};
+  void clear() {
+    rows.clear();
+    _expiry.clear();
+    day = null;
+  }
+
+  void add(int index, Frame frame, String expiry) {
+    final t = frame.stamp;
+    final date = DateTime.utc(t.year, t.month, t.day);
+    if (day != null && date.isBefore(day!)) return;
+    final minutes = t.hour * 60 + t.minute;
+    if (minutes < 555 ||
+        minutes > 930 ||
+        (minutes == 930 &&
+            (t.second != 0 || t.millisecond != 0 || t.microsecond != 0)))
+      return;
+    if (day != date) {
+      clear();
+      day = date;
+    }
+    if (_expiry[index] != expiry) {
+      for (final row in rows.values) {
+        row[index] = null;
+      }
+      _expiry[index] = expiry;
+    }
+    final start = minutes == 930 ? 915 : minutes ~/ 15 * 15;
+    final row = rows.putIfAbsent(start, () => List<Reading?>.filled(3, null));
+    if (row[index] == null || t.isAfter(row[index]!.at)) {
+      row[index] = (at: t, value: frame.score);
+    }
+  }
 }
 
-class _ChainState extends State<Chain> {
-  bool full = false;
-  String search = '';
-  final columns = {0, 1, 2, 3, 4, 5};
-  final left = ScrollController(), right = ScrollController();
-  final headers = [ScrollController(), ScrollController()];
-  bool moving = false;
-  @override
-  void initState() {
-    super.initState();
-    void sync(ScrollController a, ScrollController b) {
-      if (moving || !b.hasClients) return;
-      moving = true;
-      b.jumpTo(a.offset.clamp(0.0, b.position.maxScrollExtent));
-      for (final h in headers) {
-        if (h.hasClients) h.jumpTo(b.offset);
-      }
-      moving = false;
-    }
-
-    left.addListener(() => sync(left, right));
-    right.addListener(() => sync(right, left));
-  }
-
-  @override
-  void dispose() {
-    for (final h in headers) {
-      h.dispose();
-    }
-    left.dispose();
-    right.dispose();
-    super.dispose();
-  }
-
+class CioChain extends StatelessWidget {
+  final CioSession session;
+  final bool sampleMode, replay;
+  final DateTime clock;
+  final String scope;
+  const CioChain(
+    this.session,
+    this.clock,
+    this.scope, {
+    required this.sampleMode,
+    required this.replay,
+    super.key,
+  });
   @override
   Widget build(BuildContext context) {
-    final p = colors(context), f = widget.frame;
-    final rows = (full ? f.rows : f.near)
-        .where((r) => r.price.toString().contains(search))
-        .toList();
-    final maxOi = f.rows.fold<int>(
-      1,
-      (n, r) => [n, r.call.oi, r.put.oi].reduce((a, b) => a > b ? a : b),
-    );
-    final cols = columns.toList()..sort();
-    void detail(Strike r) => showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      builder: (_) => SingleChildScrollView(
-        padding: const EdgeInsets.all(20),
-        child: Column(
-          children: [
-            text('Strike  ${fmt(r.price)}', 18),
-            gap,
-            for (final (j, s) in metrics.indexed)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 8),
-                child: Row(
-                  children: [
-                    Expanded(child: text(show(r.call, j), 13, p.red)),
-                    text(s, 12, p.sub),
-                    Expanded(
-                      child: Align(
-                        alignment: Alignment.centerRight,
-                        child: text(show(r.put, j), 13, p.green),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-          ],
-        ),
-      ),
-    );
-    Widget side(bool put, [bool header = false]) {
-      final c = put ? p.green : p.red;
-      return Expanded(
-        child: SingleChildScrollView(
-          physics: header ? const NeverScrollableScrollPhysics() : null,
-          controller: header
-              ? headers[put ? 1 : 0]
-              : put
-              ? right
-              : left,
-          reverse: !put,
-          scrollDirection: Axis.horizontal,
-          child: Column(
-            children: [
-              for (final r in <Strike?>[if (header) null else ...rows])
-                GestureDetector(
-                  onTap: r == null ? null : () => detail(r),
-                  child: Container(
-                    height: 40,
-                    color: r == null
-                        ? p.bg
-                        : r.price == f.atm
-                        ? p.blue.withAlpha(28)
-                        : (put ? r.price > f.spot : r.price < f.spot)
-                        ? c.withAlpha(16)
-                        : p.card,
-                    child: Row(
-                      children: [
-                        for (final j in put ? cols : cols.reversed)
-                          SizedBox(
-                            width: 68,
-                            child: Stack(
-                              alignment: Alignment.center,
-                              children: [
-                                if (j == 0 && r != null)
-                                  Align(
-                                    alignment: put
-                                        ? Alignment.centerLeft
-                                        : Alignment.centerRight,
-                                    child: Container(
-                                      width:
-                                          66 *
-                                          (put ? r.put : r.call).oi /
-                                          maxOi,
-                                      height: 25,
-                                      color: c.withAlpha(32),
-                                    ),
-                                  ),
-                                Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 3,
-                                  ),
-                                  child: fit(
-                                    text(
-                                      r == null
-                                          ? metrics[j]
-                                          : show(put ? r.put : r.call, j),
-                                      11,
-                                      r == null
-                                          ? p.sub
-                                          : j == 1
-                                          ? c
-                                          : p.ink,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-                ),
-            ],
+    final p = colors(context);
+    final day = session.day;
+    final sameDay = day == DateTime.utc(clock.year, clock.month, clock.day);
+    final date = day == null
+        ? ''
+        : '${two(day.day)}/${two(day.month)}/${day.year}';
+    final source = sampleMode
+        ? (replay ? 'Sample replay' : 'Sample data')
+        : replay
+        ? 'Recorded replay'
+        : 'Upstox';
+    final slots =
+        session.rows.keys
+            .where((k) => session.rows[k]!.any((v) => v != null))
+            .toList()
+          ..sort((a, b) => b.compareTo(a));
+    String stamp(int m) => '${two(m ~/ 60)}:${two(m % 60)}';
+    Widget cell(String label, Color color, {bool first = false, Color? fill}) =>
+        Expanded(
+          flex: first ? 12 : 10,
+          child: Container(
+            margin: const EdgeInsets.symmetric(horizontal: 2),
+            height: 34,
+            decoration: BoxDecoration(
+              color: fill,
+              borderRadius: BorderRadius.circular(7),
+            ),
+            alignment: Alignment.center,
+            padding: const EdgeInsets.symmetric(horizontal: 3),
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: text(label, first ? 11 : 12, color, FontWeight.w700),
+            ),
           ),
+        );
+    Widget number(Reading? reading) {
+      if (reading == null) return cell('—', p.sub);
+      final c = p.mood(reading.value);
+      return cell(
+        '${signed(reading.value, 2)}%',
+        c,
+        fill: c.withAlpha(p.dark ? 35 : 19),
+      );
+    }
+
+    Widget row(int start) {
+      final active =
+          sameDay &&
+          clock.hour * 60 + clock.minute >= start &&
+          clock.hour * 60 + clock.minute < start + 15;
+      return Container(
+        key: ValueKey(start),
+        padding: const EdgeInsets.symmetric(vertical: 5, horizontal: 4),
+        decoration: BoxDecoration(
+          color: active ? p.blue.withAlpha(15) : null,
+          border: Border(top: BorderSide(color: p.line)),
+        ),
+        child: Row(
+          children: [
+            cell(
+              '${stamp(start)}–${stamp(start + 15)}',
+              active ? p.blue : p.ink,
+              first: true,
+            ),
+            for (final v in session.rows[start] ?? const [null, null, null])
+              number(v),
+          ],
         ),
       );
     }
 
-    return Column(
+    return ListView(
+      padding: const EdgeInsets.all(12),
       children: [
-        Row(
-          children: [
-            Expanded(
-              child: segments(
-                ['ATM ±5', 'Full chain'],
-                full ? 1 : 0,
-                (i) => setState(() => full = i == 1),
-              ),
-            ),
-            IconButton(
-              tooltip: 'Columns',
-              icon: const Icon(Icons.tune),
-              onPressed: () => showModalBottomSheet(
-                context: context,
-                builder: (_) => StatefulBuilder(
-                  builder: (_, change) => ListView(
-                    children: [
-                      for (final (j, s) in metrics.indexed)
-                        CheckboxListTile(
-                          title: Text(s),
-                          value: columns.contains(j),
-                          onChanged: (v) {
-                            if (v == false && columns.length == 1) return;
-                            change(
-                              () => setState(() {
-                                if (v!) {
-                                  columns.add(j);
-                                } else {
-                                  columns.remove(j);
-                                }
-                              }),
-                            );
-                          },
-                        ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ],
+        pair(
+          text('CIO Chain', 22, p.ink, FontWeight.w800),
+          tag('15 min', p.blue),
         ),
         small,
-        TextField(
-          decoration: const InputDecoration(
-            prefixIcon: Icon(Icons.search),
-            hintText: 'Search strike',
+        pair(
+          text(
+            date.isEmpty ? source : '$source  •  $date',
+            12,
+            sampleMode ? (p.dark ? Colors.orangeAccent : amber) : p.sub,
           ),
-          keyboardType: TextInputType.number,
-          onChanged: (s) => setState(() => search = s.trim()),
+          text(scope, 11, p.sub),
         ),
         gap,
-        pair(text('CALLS   ←', 12, p.red), text('→   PUTS', 12, p.green)),
-        small,
-        if (rows.isNotEmpty)
-          Row(
+        text(
+          'Last CIO % in each interval. The current interval updates as data arrives.',
+          12,
+          p.sub,
+          FontWeight.w500,
+        ),
+        gap,
+        Container(
+          decoration: BoxDecoration(
+            color: p.card,
+            border: Border.all(color: p.line),
+            borderRadius: BorderRadius.circular(16),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: Column(
             children: [
-              side(false, true),
               Container(
-                width: 72,
-                height: 40,
-                alignment: Alignment.center,
-                color: p.line,
-                child: text("Strike", 12),
+                color: p.line.withAlpha(115),
+                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 5),
+                child: Row(
+                  children: [
+                    cell('TIME · IST', p.sub, first: true),
+                    for (final label in ['NIFTY 50', 'BANK NIFTY', 'SENSEX'])
+                      cell(label, p.ink),
+                  ],
+                ),
               ),
-              side(true, true),
+              if (slots.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: text(
+                    'No CIO readings available for this session.',
+                    13,
+                    p.sub,
+                  ),
+                ),
+              if (slots.isNotEmpty)
+                for (int start = slots.first; start >= slots.last; start -= 15)
+                  row(start),
             ],
           ),
-        if (rows.isEmpty)
-          text('No strikes match. Try Full chain.')
-        else
-          SizedBox(
-            height: (MediaQuery.sizeOf(context).height - 420).clamp(
-              250.0,
-              620.0,
-            ),
-            child: SingleChildScrollView(
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  side(false),
-                  Column(
-                    children: [
-                      for (final r in <Strike?>[...rows])
-                        InkWell(
-                          onTap: r == null ? null : () => detail(r),
-                          child: Container(
-                            height: 40,
-                            width: 72,
-                            color: r?.price == f.atm ? p.blue : p.line,
-                            alignment: Alignment.center,
-                            child: fit(
-                              text(
-                                r == null ? 'Strike' : fmt(r.price),
-                                12,
-                                r?.price == f.atm ? p.card : p.ink,
-                              ),
-                            ),
-                          ),
-                        ),
-                    ],
-                  ),
-                  side(true),
-                ],
-              ),
-            ),
-          ),
-        small,
-        text(
-          'Tap a strike for Greeks and quotes. Shading marks ITM.',
-          11,
-          p.sub,
         ),
+        gap,
+        text('Green ≥ +20%   •   Red ≤ −20%   •   — No data', 11, p.sub),
       ],
     );
-  }
-
-  String show(Side s, int j) {
-    final v = s.values[j];
-    return v == null
-        ? '—'
-        : j == 1
-        ? signed(v)
-        : j == 2
-        ? '${signed(v, 1)}%'
-        : fmt(
-            v,
-            [0, 4].contains(j)
-                ? 0
-                : j == 7
-                ? 4
-                : 2,
-          );
   }
 }

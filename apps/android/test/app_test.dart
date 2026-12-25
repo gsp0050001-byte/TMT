@@ -48,10 +48,16 @@ void main() {
       await t.pumpAndSettle();
       expect(prefs.getInt('theme'), 2);
       await tap('Chain');
-      await tap('Full chain');
-      await t.enterText(find.byType(TextField).first, '22450');
-      await t.pumpAndSettle();
-      expect(find.text('22,450'), findsOneWidget);
+      for (final label in [
+        'CIO Chain',
+        'NIFTY 50',
+        'BANK NIFTY',
+        'SENSEX',
+        '15:15–15:30',
+      ]) {
+        expect(find.text(label), findsOneWidget);
+      }
+      expect(find.text('Option chain'), findsNothing);
       await tap('Replay');
       await t.tap(find.byTooltip('Step forward'));
       await t.pumpAndSettle();

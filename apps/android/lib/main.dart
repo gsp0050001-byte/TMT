@@ -139,7 +139,9 @@ class _CioState extends State<Cio> {
     });
   }
 
+  final cioSession = CioSession();
   void disconnect() {
+    cioSession.clear();
     request++;
     liveExp = min(1, liveExp);
     poll?.cancel();
@@ -221,6 +223,7 @@ class _CioState extends State<Cio> {
                       raw['expiry'] != dates[min(liveExp, dates.length - 1)])
                     throw const FormatException();
                   final frame = decodeFrame(raw);
+                  cioSession.add(i, frame, raw["expiry"]);
                   final history = live[i] ??= [];
                   if (history.isEmpty ||
                       frame.stamp.isAfter(history.last.stamp))
@@ -276,6 +279,7 @@ class _CioState extends State<Cio> {
         contracts[i] = List<String>.from(item['dates']);
         if (item['frame'] != null) {
           final f = decodeFrame(item['frame']);
+          cioSession.add(i, f, item['frame']['expiry']);
           final list = live[i] ??= [];
           if (list.isEmpty || list.last.stamp != f.stamp) list.add(f);
           if (list.length > 1500) list.removeAt(0);
@@ -335,6 +339,7 @@ class _CioState extends State<Cio> {
         replayExp = v;
       } else {
         liveExp = v;
+        cioSession.clear();
         previous.clear();
         live.clear();
         if (feed != null) {
@@ -602,7 +607,32 @@ class _CioState extends State<Cio> {
     );
   }
 
+  Widget chainPage() {
+    final session = sampleMode || viewing ? CioSession() : cioSession;
+    if (sampleMode || viewing) {
+      for (int i = 0; i < 3; i++) {
+        if (viewing && i != replayIndex) continue;
+        for (final frame in frames(i)) {
+          session.add(i, frame, expiry(i));
+        }
+      }
+    }
+    final now = viewing || sampleMode ? frames(first).last.stamp : ist();
+    return CioChain(
+      session,
+      now,
+      viewing
+          ? recordExpiry
+          : exp == 0
+          ? 'Nearest expiry'
+          : 'Next expiry',
+      sampleMode: sampleMode,
+      replay: replay,
+    );
+  }
+
   Widget page(int j) {
+    if (j == 1) return tab == 1 ? chainPage() : const SizedBox.shrink();
     final data = frames(first);
     final list = <Widget>[
       if (j < 3) ...[
@@ -633,7 +663,7 @@ class _CioState extends State<Cio> {
           for (int i = 0; i < 3; i++) overview(i),
         ] else ...[
           pair(
-            text(j == 1 ? 'Option chain' : 'Expiry', 13, p.sub),
+            text('Expiry', 13, p.sub),
             TextButton.icon(
               onPressed: viewing || datesFor(index).isEmpty
                   ? null
@@ -670,9 +700,7 @@ class _CioState extends State<Cio> {
                 text('Spot  ₹${fmt(quotes[first]!.last.v, 2)}', 18),
                 Series(quotes[first]!),
               ]),
-          ] else if (j == 1)
-            Chain(data.last)
-          else
+          ] else
             ...dashboard(data),
         ],
       ] else if (j == 3)
@@ -878,7 +906,7 @@ class _CioState extends State<Cio> {
       ], pad: 12),
       if (!replay && feed is DeviceFeed)
         text(
-          'Option chain • ${time(f.stamp)}:${two(f.stamp.second)} IST · 15s interval',
+          'OI updated • ${time(f.stamp)}:${two(f.stamp.second)} IST · 15s interval',
           11,
           p.sub,
         ),

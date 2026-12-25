@@ -59,6 +59,12 @@ void main() {
     for (final label in ['Chain', 'Replay', 'Alerts', 'Settings']) {
       await t.tap(find.text(label).first);
       await snap(label);
+      if (label == 'Chain') {
+        await t.tap(find.byTooltip('White theme'));
+        await snap('CIO-White');
+        await t.tap(find.byTooltip('Dark theme'));
+        await t.pumpAndSettle();
+      }
     }
     await t.dragFrom(const Offset(30,670),const Offset(0,-520));
     await t.pumpAndSettle();
