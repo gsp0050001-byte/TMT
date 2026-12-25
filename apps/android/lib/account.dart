@@ -303,11 +303,11 @@ extension Account on _CioState {
         tile(
           Icons.info_outline,
           'About TMT CIO',
-          'Version 1.2.3',
+          'Version 1.2.4',
           () => sheet(
             'TMT CIO',
             (_) => text(
-              'Market Intelligence • Android 1.2.3\nCIO = 100 × (put Δ − call Δ) / max(|put Δ|, |call Δ|). Based on ATM ±5.',
+              'Market Intelligence • Android 1.2.4\nCIO = 100 × (put Δ − call Δ) / max(|put Δ|, |call Δ|). Based on ATM ±5.',
             ),
           ),
         ),

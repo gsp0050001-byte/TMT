@@ -53,9 +53,31 @@ void main() {
     await snap('White');
     await t.tap(find.byTooltip('Dark theme'));
     await snap('Dark');
-    await t.dragFrom(const Offset(8,670),const Offset(0,-560));
+    await t.dragFrom(const Offset(8, 670), const Offset(0, -560));
     await t.pumpAndSettle();
     await snap('Charts');
+    for (final m in [true, false]) {
+      final button = find.byTooltip(
+        m ? 'View CIO momentum chart' : 'View spot chart',
+      );
+      await t.scrollUntilVisible(
+        button,
+        220,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await t.pumpAndSettle();
+      await t.tap(button);
+      await t.pumpAndSettle();
+      if (!m) {
+        await t.tap(find.byTooltip('Candlestick'));
+        await t.tap(find.text('15m'));
+        await t.pumpAndSettle();
+      }
+      await t.tap(find.byKey(const Key('fullscreen-trace')));
+      await snap(m ? 'Momentum' : 'Spot');
+      await t.pageBack();
+      await t.pumpAndSettle();
+    }
     for (final label in ['Chain', 'Replay', 'Alerts', 'Settings']) {
       await t.tap(find.text(label).first);
       await snap(label);
@@ -66,7 +88,7 @@ void main() {
         await t.pumpAndSettle();
       }
     }
-    await t.dragFrom(const Offset(30,670),const Offset(0,-520));
+    await t.dragFrom(const Offset(30, 670), const Offset(0, -520));
     await t.pumpAndSettle();
     await t.tap(find.text('Restart introduction'));
     await snap('Welcome');

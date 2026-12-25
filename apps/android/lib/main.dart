@@ -115,11 +115,15 @@ class _CioState extends State<Cio> {
     authSub?.cancel();
     timer?.cancel();
     poll?.cancel();
+    chartRevision.dispose();
     super.dispose();
   }
 
   void update(VoidCallback f) {
-    if (mounted) setState(f);
+    if (mounted) {
+      setState(f);
+      chartRevision.value++;
+    }
   }
 
   void note(String s) =>
@@ -141,6 +145,7 @@ class _CioState extends State<Cio> {
 
   final cioSession = CioSession();
   void disconnect() {
+    chartHistory.clear();
     cioSession.clear();
     request++;
     liveExp = min(1, liveExp);
@@ -191,7 +196,10 @@ class _CioState extends State<Cio> {
                 final item = data['items'][i] as Map;
                 final price = item['price'];
                 final dates = List<String>.from(item['dates']);
-                if (contracts[i]?.join(',') != dates.join(',')) live.remove(i);
+                if (contracts[i]?.join(',') != dates.join(',')) {
+                  live.remove(i);
+                  chartHistory.remove((i, true));
+                }
                 contracts[i] = dates;
                 if (price == null) {
                   live.remove(i);
@@ -208,6 +216,7 @@ class _CioState extends State<Cio> {
                   brokerStatus = 'Stale';
                   continue;
                 }
+                remember(i, false, date, spot);
                 final series = quotes[i] ??= [];
                 if (series.isEmpty || date.isAfter(series.last.date))
                   series.add((date: date, v: spot));
@@ -223,6 +232,7 @@ class _CioState extends State<Cio> {
                       raw['expiry'] != dates[min(liveExp, dates.length - 1)])
                     throw const FormatException();
                   final frame = decodeFrame(raw);
+                  remember(i, true, frame.stamp, frame.score);
                   cioSession.add(i, frame, raw["expiry"]);
                   final history = live[i] ??= [];
                   if (history.isEmpty ||
@@ -339,6 +349,7 @@ class _CioState extends State<Cio> {
         replayExp = v;
       } else {
         liveExp = v;
+        chartHistory.clear();
         cioSession.clear();
         previous.clear();
         live.clear();
@@ -695,10 +706,22 @@ class _CioState extends State<Cio> {
                 p.sub,
               ),
             ]),
-            if (quotes[first] != null)
+            if (!replay && feed != null) ...[
+              if (quotes[first] == null)
+                OutlinedButton(
+                  onPressed: () => openChart(false, chartType, 0, 1),
+                  child: const Text('View spot chart'),
+                ),
+              OutlinedButton(
+                onPressed: () => openChart(true, 0, 0, 1),
+                child: const Text('View CIO momentum chart'),
+              ),
+              TextButton(onPressed: retryChart, child: const Text('Retry')),
+            ],
+            if (!replay && quotes[first] != null)
               panel([
                 text('Spot  ₹${fmt(quotes[first]!.last.v, 2)}', 18),
-                Series(quotes[first]!),
+                dashboardChart(quotes[first]!, false),
               ]),
           ] else
             ...dashboard(data),
@@ -768,6 +791,84 @@ class _CioState extends State<Cio> {
       ]),
     );
   }
+
+  final chartRevision = ValueNotifier<int>(0);
+  final chartHistory = <(int, bool), List<Point>>{};
+  void remember(int i, bool momentum, DateTime date, double value) {
+    final history = chartHistory[(i, momentum)] ??= [];
+    if (history.isNotEmpty && !DateUtils.isSameDay(history.last.date, date))
+      history.clear();
+    if (history.isEmpty || date.isAfter(history.last.date))
+      history.add((date: date, v: value));
+  }
+
+  void retryChart() {
+    if (replay || feed == null) return;
+    update(() => loading = true);
+    final device = feed;
+    if (device is DeviceFeed) {
+      listenDevice(device);
+    } else {
+      refresh();
+    }
+  }
+
+  ChartData readChart(bool momentum) {
+    final current = frames(first);
+    final series = !momentum && !replay && quotes[first] != null
+        ? quotes[first]!
+        : points(current, momentum);
+    final archive = chartHistory[(first, momentum)];
+    final available =
+        series.isNotEmpty &&
+        !sampleMode &&
+        !viewing &&
+        archive != null &&
+        archive.isNotEmpty &&
+        archive.last.date == series.last.date;
+    return (
+      data: available ? archive : series,
+      symbol: symbols[first],
+      expiry: expiry(first),
+      source: viewing
+          ? 'Recorded replay'
+          : replay
+          ? 'Replay • Sample'
+          : sampleMode
+          ? 'Sample • Offline'
+          : 'Live Market • Upstox',
+      loading: !replay && loading,
+      status: brokerStatus == 'connected'
+          ? 'Waiting for fresh market observations'
+          : brokerStatus,
+    );
+  }
+
+  void openChart(bool momentum, int mode, int average, int minutes) {
+    nav.currentState!.push(
+      MaterialPageRoute<void>(
+        settings: RouteSettings(name: momentum ? '/chart/cio' : '/chart/spot'),
+        builder: (_) => TradingChart(
+          momentum: momentum,
+          mode: mode,
+          minutes: minutes,
+          average: average,
+          changes: chartRevision,
+          read: () => readChart(momentum),
+          retry: retryChart,
+        ),
+      ),
+    );
+  }
+
+  Widget dashboardChart(List<Point> data, bool momentum) => Series(
+    data,
+    key: ValueKey((momentum, chartType)),
+    momentum: momentum,
+    initial: momentum ? 0 : chartType,
+    open: (mode, average, minutes) =>
+        openChart(momentum, mode, average, minutes),
+  );
 
   List<Point> points(List<Frame> d, [bool score = false]) => [
     for (final f in d) (date: f.stamp, v: score ? f.score : f.spot),
@@ -850,7 +951,10 @@ class _CioState extends State<Cio> {
             SizedBox(
               width: 115,
               height: 54,
-              child: Series(prices, spark: true),
+              child: InkWell(
+                onTap: () => openChart(false, chartType, 0, 1),
+                child: Series(prices, spark: true),
+              ),
             ),
           ],
         ),
@@ -910,8 +1014,8 @@ class _CioState extends State<Cio> {
           11,
           p.sub,
         ),
-      panel([Series(points(data, true), momentum: true)]),
-      panel([Series(prices, initial: chartType, key: ValueKey(chartType))]),
+      panel([dashboardChart(points(data, true), true)]),
+      panel([dashboardChart(prices, false)]),
     ];
   }
 

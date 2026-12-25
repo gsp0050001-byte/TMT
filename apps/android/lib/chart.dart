@@ -8,6 +8,7 @@ typedef Point = ({DateTime date, double v});
 class Series extends StatelessWidget {
   final List<Point> data;
   final bool momentum, spark;
+  final void Function(int, int, int)? open;
   final int initial;
   const Series(
     this.data, {
@@ -15,16 +16,19 @@ class Series extends StatelessWidget {
     this.momentum = false,
     this.spark = false,
     this.initial = 0,
+    this.open,
   });
   @override
-  Widget build(BuildContext context) => _Graph(data, momentum, spark, initial);
+  Widget build(BuildContext context) =>
+      _Graph(data, momentum, spark, initial, open);
 }
 
 class _Graph extends StatefulWidget {
   final List<Point> data;
   final bool momentum, spark;
   final int initial;
-  const _Graph(this.data, this.momentum, this.spark, this.initial);
+  final void Function(int, int, int)? open;
+  const _Graph(this.data, this.momentum, this.spark, this.initial, this.open);
   @override
   State<_Graph> createState() => _GraphState();
 }
@@ -38,17 +42,9 @@ class _GraphState extends State<_Graph> {
   Widget build(BuildContext context) {
     final p = colors(context);
     final m = widget.momentum, s = widget.spark;
-    if (widget.data.length < 2)
-      return Center(child: text('Waiting for more observations', 12, p.sub));
-    final minutes = [0, 5, 15, 30][interval];
-    final groups = <int, List<Point>>{};
-    for (final pt in widget.data) {
-      final k = minutes == 0
-          ? pt.date.millisecondsSinceEpoch
-          : pt.date.millisecondsSinceEpoch ~/ (60000 * minutes);
-      (groups[k] ??= []).add(pt);
-    }
-    final all = groups.values.toList();
+    if (widget.data.isEmpty)
+      return Center(child: text('No observations yet', 12, p.sub));
+    final all = bars(widget.data, [0, 5, 15, 30][interval]);
     final count = max(1, (all.length / zoom).ceil());
     final end = all.length - pan.round().clamp(0, all.length - count);
     final rows = all.sublist(end - count, end);
@@ -98,25 +94,10 @@ class _GraphState extends State<_Graph> {
         pair(
           text(m ? 'CIO momentum' : 'Spot chart', 15),
           IconButton(
-            tooltip: 'Fullscreen',
-            onPressed: () => Navigator.push(
-              context,
-              MaterialPageRoute(
-                builder: (_) => Scaffold(
-                  appBar: AppBar(
-                    title: text(m ? 'CIO momentum' : 'Spot chart', 16),
-                  ),
-                  body: SafeArea(
-                    child: Padding(
-                      padding: const EdgeInsets.all(16),
-                      child: SingleChildScrollView(
-                        child: _GraphFull(widget, mode, average, interval),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
+            tooltip: m ? 'View CIO momentum chart' : 'View spot chart',
+            onPressed: widget.open == null
+                ? null
+                : () => widget.open!(mode, average, [1, 5, 15, 30][interval]),
             icon: const Icon(Icons.fullscreen, size: 21),
           ),
         ),
@@ -162,38 +143,328 @@ class _GraphState extends State<_Graph> {
   }
 }
 
-class _GraphFull extends StatelessWidget {
-  final _Graph input;
-  final int mode, avg, interval;
-  const _GraphFull(this.input, this.mode, this.avg, this.interval);
-  @override
-  Widget build(BuildContext context) => SizedBox(
-    height: max(230.0, MediaQuery.sizeOf(context).height - 144),
-    child: InteractiveViewer(
-      maxScale: 6,
-      child: CustomPaint(
-        painter: Trace(
-          group(),
-          colors(context),
-          input.momentum,
-          false,
-          mode == 1,
-          avg,
-          null,
-        ),
-      ),
-    ),
-  );
-  List<List<Point>> group() {
-    final d = <int, List<Point>>{};
-    for (final p in input.data) {
-      (d[p.date.millisecondsSinceEpoch ~/
-                  [1, 300000, 900000, 1800000][interval]] ??=
-              [])
-          .add(p);
-    }
-    return d.values.toList();
+// Times already represent the exchange clock (IST) for both feed and replay.
+List<List<Point>> bars(List<Point> data, int minutes) {
+  if (minutes == 0)
+    return [
+      for (final pt in data) [pt],
+    ];
+  final groups = <int, List<Point>>{};
+  for (final pt in data) {
+    if (!pt.v.isFinite) continue;
+    final t = pt.date;
+    final day = DateTime.utc(t.year, t.month, t.day).millisecondsSinceEpoch;
+    final minute = t.hour * 60 + t.minute;
+    final offset = minute == 930 && t.second == 0 ? 374 : minute - 555;
+    final bucket = minutes == 1440 ? 0 : (offset / minutes).floor();
+    (groups[day + bucket] ??= []).add(pt);
   }
+  return groups.values.toList();
+}
+
+typedef ChartData = ({
+  List<Point> data,
+  String symbol,
+  String expiry,
+  String source,
+  bool loading,
+  String status,
+});
+
+class TradingChart extends StatefulWidget {
+  final bool momentum;
+  final int mode, average, minutes;
+  final Listenable changes;
+  final ChartData Function() read;
+  final VoidCallback retry;
+  const TradingChart({
+    super.key,
+    required this.momentum,
+    required this.mode,
+    required this.average,
+    required this.minutes,
+    required this.changes,
+    required this.read,
+    required this.retry,
+  });
+  @override
+  State<TradingChart> createState() => _TradingChartState();
+}
+
+class _TradingChartState extends State<TradingChart> {
+  late int minutes = widget.minutes;
+  late bool candles = !widget.momentum && widget.mode == 1;
+  bool expanded = false;
+  double zoom = 1, base = 1, pan = 0;
+  Offset? focus;
+  void reset() {
+    zoom = 1;
+    pan = 0;
+    focus = null;
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: widget.changes,
+    builder: (context, _) {
+      final d = widget.read(), m = widget.momentum, p = colors(context);
+      final series = d.data.where((e) => e.v.isFinite).toList();
+      final all = bars(series, minutes);
+      final title = m ? 'CIO Momentum' : 'Spot Price';
+      final value = series.isEmpty
+          ? '—'
+          : m
+          ? '${signed(series.last.v, 2)}%'
+          : '₹${fmt(series.last.v, 2)}';
+      final color = m && series.isNotEmpty
+          ? (series.last.v < 0
+                ? const Color(0xfff05a36)
+                : series.last.v == 0
+                ? p.sub
+                : p.green)
+          : p.ink;
+      final count = max(1, (all.length / zoom).ceil());
+      final end =
+          all.length - pan.round().clamp(0, max(0, all.length - count)).toInt();
+      final visible = all.isEmpty
+          ? <List<Point>>[]
+          : all.sublist(end - count, end);
+      return Scaffold(
+        backgroundColor: p.card,
+        body: SafeArea(
+          child: Column(
+            children: [
+              Row(
+                children: [
+                  const BackButton(),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        fit(
+                          text(
+                            '${d.symbol}  ·  $title',
+                            15,
+                            p.ink,
+                            FontWeight.w700,
+                          ),
+                        ),
+                        fit(text('${d.source}  ·  ${d.expiry}', 11, p.sub)),
+                      ],
+                    ),
+                  ),
+                  text(value, 15, color, FontWeight.w700),
+                  IconButton(
+                    tooltip: expanded ? 'Show controls' : 'Expand chart',
+                    icon: Icon(
+                      expanded ? Icons.fullscreen_exit : Icons.fullscreen,
+                    ),
+                    onPressed: () => setState(() => expanded = !expanded),
+                  ),
+                ],
+              ),
+              if (visible.isEmpty)
+                Expanded(
+                  child: Center(
+                    child: SingleChildScrollView(
+                      child: Column(
+                        children: [
+                          if (d.loading)
+                            const CircularProgressIndicator()
+                          else
+                            const Icon(Icons.cloud_off_outlined),
+                          gap,
+                          text(
+                            d.loading
+                                ? 'Loading $title…'
+                                : '$title unavailable',
+                            16,
+                          ),
+                          if (!d.loading) ...[
+                            small,
+                            text(d.status, 13, p.sub),
+                            gap,
+                            FilledButton(
+                              onPressed: widget.retry,
+                              child: const Text('Retry'),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+                )
+              else ...[
+                if (!expanded)
+                  SizedBox(
+                    height: 43,
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: SingleChildScrollView(
+                            scrollDirection: Axis.horizontal,
+                            child: Row(
+                              children: [
+                                for (final n in [1, 3, 5, 15, 30, 60, 1440])
+                                  TextButton(
+                                    style: TextButton.styleFrom(
+                                      minimumSize: const Size(39, 36),
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 7,
+                                      ),
+                                      foregroundColor: n == minutes
+                                          ? p.green
+                                          : p.sub,
+                                      backgroundColor: n == minutes
+                                          ? p.green.withAlpha(24)
+                                          : null,
+                                    ),
+                                    onPressed: () => setState(() {
+                                      minutes = n;
+                                      reset();
+                                    }),
+                                    child: Text(
+                                      n == 1440
+                                          ? '1D'
+                                          : n == 60
+                                          ? '1H'
+                                          : '${n}m',
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ),
+                        if (!m)
+                          IconButton(
+                            tooltip: candles ? 'Line' : 'Candlestick',
+                            icon: Icon(
+                              candles
+                                  ? Icons.show_chart
+                                  : Icons.candlestick_chart_outlined,
+                            ),
+                            onPressed: () => setState(() => candles = !candles),
+                          ),
+                        IconButton(
+                          tooltip: 'Reset view',
+                          onPressed: () => setState(reset),
+                          icon: const Icon(
+                            Icons.center_focus_strong_outlined,
+                            size: 20,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                Expanded(
+                  child: LayoutBuilder(
+                    builder: (context, box) {
+                      final w = max(1.0, box.maxWidth - 78);
+                      final selected = focus == null
+                          ? visible.length - 1
+                          : (focus!.dx / w * visible.length).floor().clamp(
+                              0,
+                              visible.length - 1,
+                            );
+                      final r = visible[selected], vals = r.map((v) => v.v);
+                      final session = series
+                          .where(
+                            (v) =>
+                                DateUtils.isSameDay(v.date, series.last.date),
+                          )
+                          .map((v) => v.v);
+                      String pct(double n) => '${signed(n, 2)}%';
+                      return Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        child: Column(
+                          children: [
+                            if (box.maxHeight > 110)
+                              SizedBox(
+                                height: 26,
+                                child: Center(
+                                  child: fit(
+                                    text(
+                                      m
+                                          ? 'Session H  ${pct(session.reduce(max))}     L  ${pct(session.reduce(min))}     ${time(r.last.date)}  ${pct(r.last.v)}'
+                                          : 'O ${fmt(r.first.v, 2)}   H ${fmt(vals.reduce(max), 2)}   L ${fmt(vals.reduce(min), 2)}   C ${fmt(r.last.v, 2)}',
+                                      12,
+                                      p.ink,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            Expanded(
+                              child: GestureDetector(
+                                behavior: HitTestBehavior.opaque,
+                                onTapUp: (e) =>
+                                    setState(() => focus = e.localPosition),
+                                onLongPressStart: (e) =>
+                                    setState(() => focus = e.localPosition),
+                                onLongPressMoveUpdate: (e) =>
+                                    setState(() => focus = e.localPosition),
+                                onScaleStart: (_) => base = zoom,
+                                onScaleUpdate: (e) => setState(() {
+                                  focus = null;
+                                  zoom = (base * e.scale).clamp(
+                                    1.0,
+                                    max(1.0, all.length / 2),
+                                  );
+                                  pan = (pan + e.focalPointDelta.dx * count / w)
+                                      .clamp(
+                                        0.0,
+                                        max(
+                                          0.0,
+                                          all.length -
+                                              (all.length / zoom)
+                                                  .ceil()
+                                                  .toDouble(),
+                                        ),
+                                      );
+                                }),
+                                child: SizedBox.expand(
+                                  child: CustomPaint(
+                                    key: const Key('fullscreen-trace'),
+                                    painter: Trace(
+                                      visible,
+                                      p,
+                                      m,
+                                      false,
+                                      candles,
+                                      widget.average,
+                                      focus,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                            if (!expanded && box.maxHeight > 165)
+                              Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 7,
+                                ),
+                                child: fit(
+                                  text(
+                                    m
+                                        ? '−200% to +200%   •   Thresholds −20% / +20%   •   IST'
+                                        : 'OHLC from observed prices   •   IST',
+                                    11,
+                                    p.sub,
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      );
+    },
+  );
 }
 
 class Trace extends CustomPainter {
@@ -205,15 +476,34 @@ class Trace extends CustomPainter {
   Trace(this.rows, this.p, this.m, this.s, this.candles, this.avg, this.focus);
   @override
   void paint(Canvas canvas, Size size) {
+    if (rows.isEmpty || size.height < 48 && !s || size.width <= 62 && !s)
+      return;
     final w = size.width - (s ? 0 : 62), h = size.height - (s ? 0 : 24);
     final values = rows.expand((r) => r).map((v) => v.v);
-    final hi = max(values.reduce(max), m ? 25.0 : double.negativeInfinity),
-        lo = min(values.reduce(min), m ? -25.0 : double.infinity);
+    final top = values.reduce(max), bottom = values.reduce(min);
+    final pad = max(.05, (top - bottom) * .06);
+    final hi = m ? 200.0 : top + pad, lo = m ? -200.0 : bottom - pad;
+    const negative = Color(0xfff05a36);
+    if (m && !s) {
+      final border = (h - 8) * .45 + 4;
+      canvas.drawRect(
+        Rect.fromLTRB(0, 0, w, border),
+        Paint()..color = p.green.withAlpha(19),
+      );
+      canvas.drawRect(
+        Rect.fromLTRB(0, h - border, w, h),
+        Paint()..color = negative.withAlpha(19),
+      );
+    }
     double x(int i) => (i + .5) * w / rows.length;
     double y(double v) => 4 + (hi - v) / max(.01, hi - lo) * (h - 8);
     final last = rows.last.last.v;
     final color = m
-        ? p.mood(last)
+        ? (last < 0
+              ? negative
+              : last > 0
+              ? p.green
+              : p.sub)
         : last >= rows.first.first.v
         ? p.green
         : p.red;
@@ -251,16 +541,37 @@ class Trace extends CustomPainter {
         final v = hi - (hi - lo) * j / 4;
         line(Offset(0, y(v)), Offset(w, y(v)), p.line);
         if ((y(v) - y(last)).abs() > 17) write(val(v), w + 6, y(v) - 6, p.sub);
-        if (j < rows.length)
+        if (j <= min(4, rows.length - 1))
           write(
-            time(rows[((rows.length - 1) * j / 4).round()].last.date),
-            w * j / 4 - 12,
+            time(
+              rows[((rows.length - 1) * j / max(1, min(4, rows.length - 1)))
+                      .round()]
+                  .last
+                  .date,
+            ),
+            x(
+                  ((rows.length - 1) * j / max(1, min(4, rows.length - 1)))
+                      .round(),
+                ) -
+                12,
             h + 7,
             p.sub,
           );
       }
       if (m)
         for (final v in [-20.0, 0.0, 20.0]) {
+          if (v == 0) {
+            line(Offset(0, y(0)), Offset(w, y(0)), p.sub);
+            continue;
+          }
+          if (h > 285)
+            write(
+              v > 0 ? '+20%' : '−20%',
+              2,
+              y(v) - 7,
+              v > 0 ? p.green : negative,
+              p.card,
+            );
           for (double a = 0; a < w; a += 7) {
             line(
               Offset(a, y(v)),
@@ -275,7 +586,7 @@ class Trace extends CustomPainter {
     for (int i = 0; i < rows.length; i++) {
       final r = rows[i], close = r.last.v;
       if (candles) {
-        final open = i == 0 ? r.first.v : rows[i - 1].last.v;
+        final open = r.first.v;
         final c = open > close ? p.red : p.green;
         final prices = [open, ...r.map((v) => v.v)];
         line(
@@ -287,7 +598,7 @@ class Trace extends CustomPainter {
           Offset(x(i), y(open)),
           Offset(x(i), y(close) + .5),
           c,
-          max(1, w / rows.length * .62),
+          min(24.0, max(1.0, w / rows.length * .62)),
         );
       } else if (i == 0) {
         path.moveTo(x(i), y(close));
@@ -305,7 +616,21 @@ class Trace extends CustomPainter {
         ma.lineTo(x(i), y(a));
       }
     }
-    if (!candles) {
+    if (rows.length == 1)
+      canvas.drawCircle(Offset(x(0), y(last)), 4, Paint()..color = color);
+    if (m) {
+      for (int i = 1; i < rows.length; i++) {
+        final a = rows[i - 1].last.v, b = rows[i].last.v;
+        final from = Offset(x(i - 1), y(a)), to = Offset(x(i), y(b));
+        if (a * b < 0) {
+          final mid = Offset.lerp(from, to, a / (a - b))!;
+          line(from, mid, a < 0 ? negative : p.green, 2.3);
+          line(mid, to, b < 0 ? negative : p.green, 2.3);
+        } else {
+          line(from, to, a + b < 0 ? negative : p.green, 2.3);
+        }
+      }
+    } else if (!candles) {
       canvas.drawPath(
         path,
         Paint()
@@ -344,7 +669,13 @@ class Trace extends CustomPainter {
       line(Offset(x(i), 0), Offset(x(i), h), p.sub);
       line(Offset(0, y(pt.v)), Offset(w, y(pt.v)), p.sub);
       canvas.drawCircle(Offset(x(i), y(pt.v)), 4, Paint()..color = color);
-      write('${time(pt.date)}   ${val(pt.v)}', x(i) - 50, 4, p.card, p.ink);
+      write(
+        '${two(pt.date.day)}/${two(pt.date.month)}  ${time(pt.date)}:${two(pt.date.second)}   ${val(pt.v)}',
+        x(i) - 50,
+        4,
+        p.card,
+        p.ink,
+      );
     }
   }
 
