@@ -52,8 +52,10 @@ class DeviceFeed {
     close();
     final connection = _client = client ?? http.Client();
     try {
-      final request = http.Request('GET', server.resolve('/live?rank=$rank'))
-        ..followRedirects = false;
+      final request = http.Request(
+        'GET',
+        server.resolve('/live?rank=$rank&scope=nse'),
+      )..followRedirects = false;
       final result = await connection
           .send(request)
           .timeout(const Duration(seconds: 10));
@@ -68,7 +70,7 @@ class DeviceFeed {
           .timeout(const Duration(seconds: 8));
       await for (final line in lines) {
         final data = jsonDecode(line) as Map;
-        if (data['items'] is! List || data['items'].length != 3)
+        if (data['items'] is! List || ![2, 3].contains(data['items'].length))
           throw const FormatException();
         yield data;
       }

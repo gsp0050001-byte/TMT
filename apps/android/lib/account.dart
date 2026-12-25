@@ -208,14 +208,22 @@ extension Account on _CioState {
       panel([text('Appearance', 14), gap, segments(modes, theme, setTheme)]),
       panel([
         text('Workspace', 12, p.sub),
-        pref(
+        tile(
           Icons.tune,
           'Default index',
-          'index',
-          symbols,
-          prefs.getInt('index') ?? 0,
-          (i) {
-            pickIndex(i);
+          symbols[marketIndex(prefs.getInt('index'))],
+          () {
+            options(
+              'Default index',
+              [for (final id in marketTabs) symbols[id]],
+              marketTabs.indexOf(marketIndex(prefs.getInt('index'))),
+              (choice) {
+                final id = marketTabs[choice];
+                prefs.setInt('index', id);
+                persist();
+                update(() => pickIndex(id));
+              },
+            );
           },
         ),
         pref(
@@ -248,10 +256,10 @@ extension Account on _CioState {
         tile(
           Icons.info_outline,
           'About TMT CIO',
-          'Version 1.2.8',
+          'Version 1.2.9',
           () => sheet(
             'TMT CIO',
-            (_) => text('Market Intelligence • Android 1.2.8'),
+            (_) => text('Market Intelligence • Android 1.2.9'),
           ),
         ),
         tile(Icons.restart_alt, 'Restart introduction', '', () {

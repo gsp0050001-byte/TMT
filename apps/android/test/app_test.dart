@@ -46,23 +46,33 @@ void main() {
       await t.pumpAndSettle();
       expect(find.text('+42.86%'), findsOneWidget);
       expect(find.textContaining('11 strikes'), findsNothing);
+      expect(find.text('SENSEX'), findsNothing);
       await tap('ALL');
+      expect(
+        find.textContaining(RegExp('^(POSITIVE|NEGATIVE|NEUTRAL)\$')),
+        findsNWidgets(2),
+      );
+
       await tap('NIFTY');
       await t.tap(find.byTooltip('Dark theme'));
       await t.pumpAndSettle();
       expect(prefs.getInt('theme'), 2);
       await tap('Chain');
-      for (final label in [
-        'CIO Chain',
-        'NIFTY 50',
-        'BANK NIFTY',
-        'SENSEX',
-        '15:15–15:30',
-      ]) {
+      for (final label in ['CIO Chain', 'NIFTY', 'BANKNIFTY', '15:15']) {
         expect(find.text(label), findsOneWidget);
       }
-      expect(find.text('Option chain'), findsNothing);
+      expect(find.text('SENSEX'), findsNothing);
+      await t.drag(find.byType(CustomScrollView).first, const Offset(0, -500));
+      await t.pumpAndSettle();
+      final top = t.getTopLeft(find.text('TIME · IST')).dy;
+      await t.drag(find.byType(CustomScrollView).first, const Offset(0, -700));
+      await t.pumpAndSettle();
+      for (final label in ['TIME · IST', 'NIFTY', 'BANKNIFTY']) {
+        expect(t.getTopLeft(find.text(label)).dy, closeTo(top, 3));
+      }
+      expect(find.text('9:15'), findsOneWidget);
       await tap('Replay');
+      expect(find.text('SENSEX'), findsNothing);
       await t.tap(find.byTooltip('Step forward'));
       await t.pumpAndSettle();
       expect(find.text('09:20 IST'), findsOneWidget);

@@ -39,7 +39,7 @@ extension Connected on _CioState {
           speed = prefs.getInt('speed') ?? 0;
           chartType = prefs.getInt('chart') ?? 0;
           full = prefs.getBool('full') ?? false;
-          liveIndex = prefs.getInt('index') ?? 0;
+          liveIndex = marketIndex(prefs.getInt('index'));
           liveExp = prefs.getInt('expiry') ?? 0;
         });
       }

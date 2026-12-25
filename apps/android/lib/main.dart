@@ -18,6 +18,8 @@ part 'connected.dart';
 part 'account.dart';
 part 'alerts.dart';
 
+const marketTabs = [3, 0, 1]; // Preserve persisted ALL and alert identifiers.
+int marketIndex(int? id) => marketTabs.contains(id) ? id! : 0;
 const tabs = ['Home', 'Chain', 'Replay', 'Alerts', 'Settings'];
 const icons = [
   Icons.space_dashboard_outlined,
@@ -53,7 +55,7 @@ class _CioState extends State<Cio> {
   SharedPreferences get prefs => widget.prefs;
   late int theme = prefs.getInt('theme') ?? 1;
   late bool intro = !(prefs.getBool('ready') ?? false);
-  late int liveIndex = prefs.getInt('index') ?? 0;
+  late int liveIndex = marketIndex(prefs.getInt('index'));
   late int liveExp = prefs.getInt('expiry') ?? 0;
   late bool full = prefs.getBool('full') ?? false;
   late int speed = prefs.getInt('speed') ?? 0,
@@ -245,7 +247,7 @@ class _CioState extends State<Cio> {
                 wasClosed = true;
                 unawaited(loadDay());
               }
-              for (int i = 0; i < 3; i++) {
+              for (int i = 0; i < 2; i++) {
                 final item = data['items'][i] as Map;
                 final price = item['price'];
                 final dates = List<String>.from(item['dates']);
@@ -336,10 +338,10 @@ class _CioState extends State<Cio> {
     if (api == null) return;
     final id = ++request;
     try {
-      final response = await requestApi('/snapshot?rank=$liveExp');
+      final response = await requestApi('/snapshot?rank=$liveExp&scope=nse');
       if (id != request || api != feed) return;
       brokerStatus = response['state'];
-      for (int i = 0; i < 3; i++) {
+      for (int i = 0; i < 2; i++) {
         final item = response['items'][i];
         contracts[i] = List<String>.from(item['dates']);
         if (item['frame'] != null) {
@@ -449,7 +451,7 @@ class _CioState extends State<Cio> {
       return;
     final id = ++dateRequest;
     final key = dayKey(date), rank = exp, latest = !past && closed;
-    final query = 'day=$key&rank=$rank&latest=${latest ? 1 : 0}';
+    final query = 'day=$key&rank=$rank&latest=${latest ? 1 : 0}&scope=nse';
     update(() {
       fetching = true;
       recordingError = null;
@@ -833,10 +835,10 @@ class _CioState extends State<Cio> {
     }),
     child: const Text('Preview sample data'),
   );
-  Widget chainPage() {
+  Widget chainPage(List<Widget> leading) {
     final session = sampleMode || historical ? CioSession() : cioSession;
     if (showQuotes && archive?.day == dayKey(date)) {
-      for (int i = 0; i < 3; i++) {
+      for (int i = 0; i < 2; i++) {
         final dates = archive!.contracts[i] ?? [];
         if (dates.length <= exp || dates[exp] != expiry(i)) continue;
         for (final frame in archive!.data[i] ?? const <Frame>[]) {
@@ -845,7 +847,7 @@ class _CioState extends State<Cio> {
       }
     }
     if (sampleMode || historical) {
-      for (int i = 0; i < 3; i++) {
+      for (int i = 0; i < 2; i++) {
         for (final frame in frames(i)) {
           session.add(i, frame, expiry(i));
         }
@@ -858,6 +860,8 @@ class _CioState extends State<Cio> {
       exp == 0 ? 'Nearest expiry' : 'Next expiry',
       sampleMode: sampleMode,
       replay: false,
+      leading: leading,
+      key: PageStorageKey((dayKey(date), sampleMode, selectionRevision)),
       sourceLabel: historical ? 'Recorded' : 'Upstox',
     );
   }
@@ -880,12 +884,11 @@ class _CioState extends State<Cio> {
               !fetching &&
               archive?.data.values.any((s) => s.isNotEmpty) != true)
             noRecords(),
-          chainPage(),
         ] else ...[
           segments(
-            ['ALL', ...symbols.take(3)],
-            (index + 1) % 4,
-            (i) => update(() => pickIndex((i + 3) % 4)),
+            [for (final id in marketTabs) symbols[id]],
+            marketTabs.indexOf(index),
+            (i) => update(() => pickIndex(marketTabs[i])),
             underline: true,
           ),
           if (j == 2 && (sampleMode || recorded.length > 1)) controls(),
@@ -901,7 +904,7 @@ class _CioState extends State<Cio> {
             noRecords()
           else if (index == 3) ...[
             gap,
-            for (int i = 0; i < 3; i++) overview(i),
+            for (int i = 0; i < 2; i++) overview(i),
           ] else ...[
             pair(
               text('Expiry', 13, p.sub),
@@ -966,6 +969,7 @@ class _CioState extends State<Cio> {
       else
         ...settings(),
     ];
+    if (j == 1) return chainPage(list);
     return ListView(
       key: PageStorageKey(
         j < 3 ? (j, dayKey(date), sampleMode, selectionRevision) : j,
@@ -998,7 +1002,22 @@ class _CioState extends State<Cio> {
       child: panel([
         Row(
           children: [
-            ring(f, 82),
+            SizedBox(
+              width: 82,
+              child: Column(
+                children: [
+                  ring(f, 82),
+                  fit(
+                    text(
+                      sentiment(f.score).toUpperCase(),
+                      12,
+                      p.mood(f.score),
+                      FontWeight.w800,
+                    ),
+                  ),
+                ],
+              ),
+            ),
             space,
             Expanded(
               child: Column(

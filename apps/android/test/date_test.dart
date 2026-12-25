@@ -37,7 +37,7 @@ void main() {
       throwsFormatException,
     );
     final bad = recording('2025-01-01');
-    bad['items'][2]['frames'][0][1] = 0;
+    bad['items'][1]['frames'][0][1] = 0;
     expect(
       () => TradingDay.parse(bad, '2025-01-01', 0, false),
       throwsFormatException,
@@ -139,7 +139,7 @@ void main() {
       expect(find.text('Historical Data'), findsOneWidget);
       await tap(find.text('Chain'));
       expect(find.text(dayKey(past)), findsOneWidget);
-      expect(find.text('BANK NIFTY'), findsOneWidget);
+      expect(find.text('BANKNIFTY'), findsOneWidget);
       await tap(find.text('Replay'));
       expect(find.text('RECORDED'), findsOneWidget);
       await tap(find.byTooltip('Step forward'));

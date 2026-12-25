@@ -15,6 +15,7 @@ class CioSession {
   }
 
   void add(int index, Frame frame, String expiry) {
+    if (index < 0 || index >= 2) return;
     final t = frame.stamp;
     final date = DateTime.utc(t.year, t.month, t.day);
     if (day != null && date.isBefore(day!)) return;
@@ -35,7 +36,7 @@ class CioSession {
       _expiry[index] = expiry;
     }
     final start = minutes == 930 ? 915 : minutes ~/ 15 * 15;
-    final row = rows.putIfAbsent(start, () => List<Reading?>.filled(3, null));
+    final row = rows.putIfAbsent(start, () => List<Reading?>.filled(2, null));
     if (row[index] == null || t.isAfter(row[index]!.at)) {
       row[index] = (at: t, value: frame.score);
     }
@@ -46,12 +47,14 @@ class CioChain extends StatelessWidget {
   final CioSession session;
   final bool sampleMode, replay;
   final DateTime clock;
+  final List<Widget> leading;
   final String scope;
   final String sourceLabel;
   const CioChain(
     this.session,
     this.clock,
     this.scope, {
+    this.leading = const [],
     this.sourceLabel = 'Upstox',
     required this.sampleMode,
     required this.replay,
@@ -75,10 +78,10 @@ class CioChain extends StatelessWidget {
             .where((k) => session.rows[k]!.any((v) => v != null))
             .toList()
           ..sort((a, b) => b.compareTo(a));
-    String stamp(int m) => '${two(m ~/ 60)}:${two(m % 60)}';
+    String stamp(int m) => '${m ~/ 60}:${two(m % 60)}';
     Widget cell(String label, Color color, {bool first = false, Color? fill}) =>
         Expanded(
-          flex: first ? 12 : 10,
+          flex: first ? 7 : 10,
           child: Container(
             margin: const EdgeInsets.symmetric(horizontal: 2),
             height: 34,
@@ -113,67 +116,70 @@ class CioChain extends StatelessWidget {
         key: ValueKey(start),
         padding: const EdgeInsets.symmetric(vertical: 5, horizontal: 4),
         decoration: BoxDecoration(
-          color: active ? p.blue.withAlpha(15) : null,
+          color: active
+              ? Color.alphaBlend(p.blue.withAlpha(15), p.card)
+              : p.card,
           border: Border(top: BorderSide(color: p.line)),
         ),
         child: Row(
           children: [
-            cell(
-              '${stamp(start)}–${stamp(start + 15)}',
-              active ? p.blue : p.ink,
-              first: true,
-            ),
-            for (final v in session.rows[start] ?? const [null, null, null])
+            cell(stamp(start), active ? p.blue : p.ink, first: true),
+            for (final v in session.rows[start] ?? const [null, null])
               number(v),
           ],
         ),
       );
     }
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        pair(
-          text('CIO Chain', 22, p.ink, FontWeight.w800),
-          tag('15 min', p.blue),
-        ),
-        small,
-        pair(
-          text(
-            date.isEmpty ? source : '$source  •  $date',
-            12,
-            sampleMode ? (p.dark ? Colors.orangeAccent : amber) : p.sub,
-          ),
-          text(scope, 11, p.sub),
-        ),
-        gap,
-        text(
-          'Last CIO % in each interval. The current interval updates as data arrives.',
-          12,
-          p.sub,
-          FontWeight.w500,
-        ),
-        gap,
-        Container(
-          decoration: BoxDecoration(
-            color: p.card,
-            border: Border.all(color: p.line),
-            borderRadius: BorderRadius.circular(16),
-          ),
-          clipBehavior: Clip.antiAlias,
-          child: Column(
+    return CustomScrollView(
+      slivers: [
+        SliverPadding(
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          sliver: SliverList.list(
             children: [
-              Container(
-                color: p.line.withAlpha(115),
-                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 5),
-                child: Row(
-                  children: [
-                    cell('TIME · IST', p.sub, first: true),
-                    for (final label in ['NIFTY 50', 'BANK NIFTY', 'SENSEX'])
-                      cell(label, p.ink),
-                  ],
-                ),
+              ...leading,
+              pair(
+                text('CIO Chain', 22, p.ink, FontWeight.w800),
+                tag('15 min', p.blue),
               ),
+              small,
+              pair(
+                text(
+                  date.isEmpty ? source : '$source  •  $date',
+                  12,
+                  sampleMode ? (p.dark ? Colors.orangeAccent : amber) : p.sub,
+                ),
+                text(scope, 11, p.sub),
+              ),
+              gap,
+              text(
+                'Last CIO % in each interval. The current interval updates as data arrives.',
+                12,
+                p.sub,
+                FontWeight.w500,
+              ),
+              gap,
+            ],
+          ),
+        ),
+        PinnedHeaderSliver(
+          child: Container(
+            margin: const EdgeInsets.symmetric(horizontal: 12),
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 5),
+            color: Color.alphaBlend(p.line.withAlpha(115), p.card),
+            child: Row(
+              children: [
+                cell('TIME · IST', p.sub, first: true),
+                cell('NIFTY', p.ink),
+                cell('BANKNIFTY', p.ink),
+              ],
+            ),
+          ),
+        ),
+        SliverPadding(
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          sliver: SliverList.list(
+            children: [
               if (slots.isEmpty)
                 Padding(
                   padding: const EdgeInsets.all(24),
@@ -186,11 +192,14 @@ class CioChain extends StatelessWidget {
               if (slots.isNotEmpty)
                 for (int start = slots.first; start >= slots.last; start -= 15)
                   row(start),
+              gap,
+              text('Green ≥ +20%   •   Red ≤ −20%   •   — No data', 11, p.sub),
+              SizedBox(
+                height: 12 + MediaQuery.systemGestureInsetsOf(context).bottom,
+              ),
             ],
           ),
         ),
-        gap,
-        text('Green ≥ +20%   •   Red ≤ −20%   •   — No data', 11, p.sub),
       ],
     );
   }

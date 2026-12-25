@@ -14,10 +14,10 @@ class TradingDay {
     final key = payload['day'] as String;
     if ((key != request && !latest) ||
         key.compareTo(request) > 0 ||
-        payload['items'].length != 3)
+        ![2, 3].contains(payload['items'].length))
       throw const FormatException('Unexpected day');
     final session = TradingDay(key, holiday: payload['holiday'] == true);
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < 2; i++) {
       final item = payload['items'][i];
       final dates = List<String>.from(item['dates']);
       session.contracts[i] = dates;

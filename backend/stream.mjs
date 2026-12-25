@@ -7,9 +7,9 @@ export function allowed(header, hashes) {
 }
 
 // Each line contains spot prices. Send a chain only when its timestamp changes.
-export function update(broker, rank, previous, now = Date.now()) {
+export function update(broker, rank, previous, now = Date.now(), count = 3) {
   const fresh = v => v && v.ts <= now + 2000 && now - v.ts < 45000;
-  const items = [0, 1, 2].map(i => {
+  const items = [0, 1, 2].slice(0,count).map(i => {
     const open = broker.open[i === 2 ? "BSE_INDEX" : "NSE_INDEX"] === 2;
     const dates = broker.expiries[i] || [];
     const expiry = dates[Math.min(rank, dates.length - 1)];
@@ -22,12 +22,12 @@ export function update(broker, rank, previous, now = Date.now()) {
     return item;
   });
   const state = broker.state === "connected" && !items.some(x => x.price)
-    ? Object.values(broker.open).includes(2) ? "waiting for quotes" : "market closed"
+    ? (count === 2 ? broker.open.NSE_INDEX === 2 : Object.values(broker.open).includes(2)) ? "waiting for quotes" : "market closed"
     : broker.state;
   return { state, items };
 }
 
-export function stream(res, broker, rank) {
+export function stream(res, broker, rank, count = 3) {
   res.writeHead(200, {
     "Content-Type": "application/x-ndjson",
     "X-Accel-Buffering": "no",
@@ -36,7 +36,7 @@ export function stream(res, broker, rank) {
   const previous = [];
   const send = () => {
     if (res.writableNeedDrain) return;
-    res.write(JSON.stringify(update(broker, rank, previous)) + "\n");
+    res.write(JSON.stringify(update(broker, rank, previous, Date.now(), count)) + "\n");
   };
   const timer = setInterval(send, 1000);
   res.once("close", () => clearInterval(timer));

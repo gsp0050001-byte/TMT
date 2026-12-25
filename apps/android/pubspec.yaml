@@ -1,7 +1,7 @@
 name: tmt_cio
 description: Native TMT CIO for Android
 publish_to: none
-version: 1.2.8+11
+version: 1.2.9+12
 environment:
   sdk: '>=3.9.0 <4.0.0'
 dependencies:

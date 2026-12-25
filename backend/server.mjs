@@ -177,6 +177,7 @@ export function create(env, identity, sendPush) {
   }
   // A single exchange day, only the fields used by the dashboard. Keep
   // the original five-minute recording API and access policy intact.
+  const scopeSize = q => q.get("scope") === "nse" ? 2 : names.length;
   async function session(q, reply) {
     const requested = q.get("day"), today = dateIST(Date.now());
     if (!/^\d{4}-\d{2}-\d{2}$/.test(requested) || requested > today ||
@@ -184,10 +185,10 @@ export function create(env, identity, sendPush) {
       return reply("Invalid trading date", 400);
     let day = requested;
     if (requested === today && q.get("latest") === "1")
-      day = db.prepare("select max(day) as day from frames where day<=?").get(today).day || today;
+      day = db.prepare("select max(day) as day from frames where day<=? and i<?").get(today,scopeSize(q)).day || today;
     const rank = q.get("rank") === "1" ? 1 : 0;
     const items = [];
-    for (let i=0;i<3;i++) {
+    for (let i=0;i<scopeSize(q);i++) {
       const dates = db.prepare("select distinct expiry from frames where day=? and i=? order by expiry")
         .all(day,i).map(r=>r.expiry);
       const expiry = dates[rank];
@@ -284,7 +285,7 @@ export function create(env, identity, sendPush) {
           if (env.DEVICE_HISTORY !== "enabled") return reply("Recordings disabled",403);
           return await session(q,reply);
         }
-        return stream(res, broker, q.get("rank") === "1" ? 1 : 0);
+        return stream(res, broker, q.get("rank") === "1" ? 1 : 0, scopeSize(q));
       }
       const uid = await (identity || user)(req.headers.authorization);
       if (!uid) return reply("Sign in required", 401);
@@ -404,7 +405,7 @@ export function create(env, identity, sendPush) {
         const rank = q.get("rank") === "1" ? 1 : 0;
         return reply({
           state: broker.state,
-          items: names.map((_, i) => {
+          items: names.slice(0,scopeSize(q)).map((_, i) => {
             const dates = broker.expiries[i] || [],
               price = broker.prices[i],
               frame =

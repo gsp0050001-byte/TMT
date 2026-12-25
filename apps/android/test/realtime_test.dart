@@ -20,7 +20,7 @@ void main() {
     'stream omits authorization header and delivers consecutive spot updates',
     () async {
       final client = MockClient((request) async {
-        expect(request.url.toString(), '$host/live?rank=1');
+        expect(request.url.toString(), '$host/live?rank=1&scope=nse');
         expect(request.headers['Authorization'], isNull);
         expect(request.followRedirects, isFalse);
         return http.Response(
@@ -32,7 +32,6 @@ void main() {
                     {
                       'price': {'spot': v},
                     },
-                    {},
                     {},
                   ],
                 }),

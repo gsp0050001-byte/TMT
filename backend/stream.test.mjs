@@ -54,6 +54,12 @@ test("public mode serves only anonymous read-only market routes", async t => {
   t.after(()=>app.close());
   await new Promise(done=>app.server.listen(0,"127.0.0.1",done));
   const get=(path,method="GET")=>fetch("http://127.0.0.1:"+app.server.address().port+path,{method});
+  const scoped=await get("/live?scope=nse");
+  const reader=scoped.body.getReader();
+  const line=new TextDecoder().decode((await reader.read()).value).split("\n")[0];
+  assert.equal(JSON.parse(line).items.length,2);
+  await reader.cancel();
+  assert.equal((await (await get("/live?day=2025-01-01&scope=nse")).json()).items.length,2);
   const live=await get("/live");
   assert.equal(live.status,200);
   await live.body.cancel();
