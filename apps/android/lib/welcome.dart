@@ -30,7 +30,7 @@ class _WelcomeState extends State<Welcome> {
     ];
     const body = [
       'Market Intelligence for NIFTY, BANKNIFTY and SENSEX. Explore sample sessions before connecting Upstox.',
-      'Compare put and call OI changes across 11 strikes. At +20% or higher sentiment is positive. At −20% or lower it is negative.',
+      'Use the CIO gauge to read market sentiment. Follow the momentum chart to see how it changes throughout the day.',
       'Compare CIO percentages for NIFTY 50, BANK NIFTY and SENSEX in 15-minute intervals.',
       'Pinch to zoom, drag to pan and tap to inspect a price. Switch between lines and candles.',
       'Move through a sample session with synchronized spot prices, OI and momentum.',

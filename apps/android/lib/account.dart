@@ -226,17 +226,6 @@ extension Account on _CioState {
           prefs.getInt('expiry') ?? 0,
           changeExp,
         ),
-        tile(
-          Icons.percent,
-          'PCR scope',
-          full ? 'Full chain' : 'ATM ±5',
-          () =>
-              options('PCR scope', ['ATM ±5', 'Full chain'], full ? 1 : 0, (i) {
-                update(() => full = i == 1);
-                prefs.setBool('full', full);
-                persist();
-              }),
-        ),
         pref(
           Icons.show_chart,
           'Chart style',
@@ -247,17 +236,7 @@ extension Account on _CioState {
         ),
         tile(Icons.history, 'Replay speed', '${speeds[speed]}×', speedPicker),
       ]),
-      panel([
-        tile(
-          Icons.sensors,
-          'Upstox',
-          feed == null
-              ? 'Offline • Sample mode'
-              : '${live.length} chains • ${quotes.length} spot feeds',
-          access,
-        ),
-        pushTile(),
-      ]),
+      panel([pushTile()]),
       panel([
         tile(Icons.lock_outline, 'Privacy policy', '', () => policy(true)),
         tile(
@@ -269,12 +248,10 @@ extension Account on _CioState {
         tile(
           Icons.info_outline,
           'About TMT CIO',
-          'Version 1.2.6',
+          'Version 1.2.7',
           () => sheet(
             'TMT CIO',
-            (_) => text(
-              'Market Intelligence • Android 1.2.6\nCIO = 100 × (put Δ − call Δ) / max(|put Δ|, |call Δ|). Based on ATM ±5.',
-            ),
+            (_) => text('Market Intelligence • Android 1.2.7'),
           ),
         ),
         tile(Icons.restart_alt, 'Restart introduction', '', () {

@@ -80,13 +80,20 @@ void main() {
       await tap(find.text('White'));
       await t.drag(find.byType(ListView).first, const Offset(0, -420));
       await t.pumpAndSettle();
-      await tap(find.text('Upstox'));
-      expect(find.text('Connect live feed'), findsOneWidget);
+      expect(find.text('Upstox'), findsNothing);
+      expect(find.text('PCR scope'), findsNothing);
+      await tap(find.text('About TMT CIO'));
+      expect(
+        find.textContaining('Market Intelligence • Android'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('CIO ='), findsNothing);
       await t.tapAt(const Offset(25, 60));
       await t.pumpAndSettle();
       await tap(find.text('Restart introduction'));
       expect(prefs.getBool('ready'), false);
       await tap(find.text('Next'));
+      expect(find.textContaining('Use the CIO gauge'), findsOneWidget);
       await tap(find.text('Back'));
       await tap(find.text('Skip'));
       expect(prefs.getBool('ready'), true);
