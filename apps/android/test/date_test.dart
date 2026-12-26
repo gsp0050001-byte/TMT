@@ -146,11 +146,22 @@ void main() {
       position.jumpTo(position.maxScrollExtent);
       await t.pumpAndSettle();
       expect(cards, findsNWidgets(2));
+      expect(find.text('Decay'), findsNWidgets(2));
+      expect(find.text('Current premium'), findsNothing);
+      expect(find.text('Opening premium'), findsNothing);
       expect(t.getTopLeft(cards.first).dy, t.getTopLeft(cards.last).dy);
       expect(find.byType(InterestChart), findsNothing);
       position.jumpTo(0);
       await t.pumpAndSettle();
-      await tap(find.text('NIFTY'));
+      for (final symbol in ['BANKNIFTY', 'NIFTY']) {
+        await tap(find.text(symbol));
+        expect(find.text('ATM Price'), findsOneWidget);
+        expect(find.text('₹103.00'), findsOneWidget);
+        expect(find.text('+3.00 pts'), findsOneWidget);
+        expect(find.text('Put / Call Ratio'), findsNothing);
+        expect(find.text('ATM strike'), findsNothing);
+        expect(cards, findsNothing);
+      }
       await tap(find.text('Chain'));
       expect(find.text(dayKey(past)), findsOneWidget);
       expect(find.text('BANKNIFTY'), findsOneWidget);

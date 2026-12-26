@@ -1008,7 +1008,7 @@ class _CioState extends State<Cio> {
     final list = frames(i);
     final f = list.lastOrNull;
     return [
-      PremiumCard(symbols[i], f),
+      if (replay) PremiumCard(symbols[i], f),
       if (f != null)
         panel([
           InterestChart(
@@ -1280,6 +1280,13 @@ class _CioState extends State<Cio> {
         ? quotes[first]!
         : points(data);
     final delta = (prices.last.v / prices.first.v - 1) * 100;
+    final premium = sampleMode ? null : f.currentPremium;
+    final decay = sampleMode ? null : f.decay;
+    final decayColor = decay == null || decay == 0
+        ? p.neutral
+        : decay > 0
+        ? p.green
+        : p.red;
     final width = max(1, max(f.dc.abs(), f.dp.abs()));
     Widget oi(bool put) {
       final c = put ? p.green : p.red;
@@ -1368,32 +1375,62 @@ class _CioState extends State<Cio> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  text('Put / Call Ratio', 12, p.sub),
-                  text(
-                    f.ratio(full)?.toStringAsFixed(2) ?? '—',
-                    24,
-                    p.blue,
-                    FontWeight.bold,
-                  ),
-                  InkWell(
-                    onTap: () => options(
-                      'PCR scope',
-                      ['ATM ±5', 'Full chain'],
-                      full ? 1 : 0,
-                      (i) {
-                        update(() => full = i == 1);
-                        prefs.setBool('full', full);
-                        persist();
-                      },
+                  if (!replay) ...[
+                    text('ATM Price', 12, p.sub),
+                    fit(
+                      text(
+                        premium == null
+                            ? 'Data Unavailable'
+                            : '₹${fmt(premium, 2)}',
+                        premium == null ? 12 : 22,
+                        premium == null ? p.sub : p.blue,
+                        FontWeight.bold,
+                      ),
                     ),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 6),
-                      child: tag(full ? 'Full chain' : 'ATM ±5', p.blue),
+                    gap,
+                    text('Decay', 12, p.sub),
+                    fit(
+                      text(
+                        decay == null
+                            ? 'Data Unavailable'
+                            : '${signed(decay, 2)} pts',
+                        decay == null ? 12 : 17,
+                        decayColor,
+                        FontWeight.bold,
+                      ),
                     ),
-                  ),
-                  small,
-                  text('ATM strike', 12, p.sub),
-                  fit(text(fmt(f.atm), 13)),
+                    if (decay != null)
+                      fit(
+                        text('${signed(f.decayPercent!, 2)}%', 14, decayColor),
+                      ),
+                  ] else ...[
+                    text('Put / Call Ratio', 12, p.sub),
+                    text(
+                      f.ratio(full)?.toStringAsFixed(2) ?? '—',
+                      24,
+                      p.blue,
+                      FontWeight.bold,
+                    ),
+                    InkWell(
+                      onTap: () => options(
+                        'PCR scope',
+                        ['ATM ±5', 'Full chain'],
+                        full ? 1 : 0,
+                        (i) {
+                          update(() => full = i == 1);
+                          prefs.setBool('full', full);
+                          persist();
+                        },
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 6),
+                        child: tag(full ? 'Full chain' : 'ATM ±5', p.blue),
+                      ),
+                    ),
+                    small,
+                    text('ATM strike', 12, p.sub),
+                    fit(text(fmt(f.atm), 13)),
+                  ],
                 ],
               ),
             ),
