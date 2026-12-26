@@ -84,6 +84,48 @@ void main() {
       expect(find.byTooltip('View spot chart'), findsNothing);
     },
   );
+  testWidgets('Today runs backwards from latest, historical runs forward', (
+    t,
+  ) async {
+    SharedPreferences.setMockInitialValues({'ready': true, 'speed': 5});
+    await t.pumpWidget(
+      Cio(
+        await SharedPreferences.getInstance(),
+        dayLoader: (query) async =>
+            recording(Uri.splitQueryString(query)['day']!),
+      ),
+    );
+    await t.pumpAndSettle();
+    Future<void> tap(Finder f) async {
+      await t.tap(f);
+      await t.pumpAndSettle();
+    }
+
+    await tap(find.text('Replay'));
+    expect(find.text('09:30 IST'), findsOneWidget);
+    await tap(find.byTooltip('Play'));
+    await t.pump(const Duration(seconds: 5));
+    await tap(find.byTooltip('Pause'));
+    expect(find.text('09:25 IST'), findsOneWidget);
+    await tap(find.byTooltip('Play'));
+    await t.pump(const Duration(seconds: 10));
+    await t.pumpAndSettle();
+    expect(find.text('09:15 IST'), findsOneWidget);
+    await tap(find.byTooltip('Restart'));
+    expect(find.text('09:30 IST'), findsOneWidget);
+    await tap(find.byKey(const Key('select-day')));
+    t
+        .widget<CalendarDatePicker>(find.byType(CalendarDatePicker))
+        .onDateChanged(DateTime(2025, 1, 2));
+    await t.pumpAndSettle();
+    expect(find.text('09:15 IST'), findsOneWidget);
+    await tap(find.byTooltip('Play'));
+    await t.pump(const Duration(seconds: 5));
+    await tap(find.byTooltip('Pause'));
+    expect(find.text('09:20 IST'), findsOneWidget);
+    await tap(find.text('Today'));
+    expect(find.text('09:30 IST'), findsOneWidget);
+  });
   for (final size in [
     const Size(320, 568),
     const Size(412, 892),

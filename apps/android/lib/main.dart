@@ -181,6 +181,7 @@ class _CioState extends State<Cio> {
     update(() {
       tab = i;
       if (i != 2) timer?.cancel();
+      if (i == 2 && !replay && !sampleMode) resetPlayer();
       replay = i == 2;
     });
     if (!past &&
@@ -413,10 +414,15 @@ class _CioState extends State<Cio> {
     return archive?.data[first] ?? const [];
   }
 
+  bool get reverseReplay => !past && !sampleMode;
+  int get replayOrigin => reverseReplay ? stop : start;
+  int get replayEnd => reverseReplay ? start : stop;
+
   void resetPlayer() {
     timer?.cancel();
-    start = tick = elapsed = session = 0;
+    start = elapsed = session = 0;
     stop = sampleMode ? 75 : max(0, recorded.length - 1);
+    tick = replayOrigin;
   }
 
   void clearRecording() {
@@ -1461,24 +1467,33 @@ class _CioState extends State<Cio> {
   int elapsed = 0;
   void play() {
     timer?.cancel();
-    if (tick >= stop) tick = start;
+    if (start == stop) return;
+    if (tick == replayEnd) {
+      tick = replayOrigin;
+      elapsed = 0;
+    }
     timer = Timer.periodic(
       const Duration(seconds: 1),
       (_) => update(() {
         elapsed += speeds[speed];
-        final interval = viewing && tick < stop
-            ? max(
-                1,
-                recorded[tick + 1].stamp
-                    .difference(recorded[tick].stamp)
-                    .inSeconds,
-              )
-            : 300;
-        if (elapsed >= interval) {
-          tick = min(stop, tick + 1);
+        final step = reverseReplay ? -1 : 1;
+        final series = recorded;
+        while (tick != replayEnd) {
+          final next = tick + step;
+          final interval = sampleMode
+              ? 300
+              : max(
+                  1,
+                  series[next].stamp
+                      .difference(series[tick].stamp)
+                      .inSeconds
+                      .abs(),
+                );
+          if (elapsed < interval) break;
+          tick = next;
           elapsed -= interval;
         }
-        if (tick == stop) {
+        if (tick == replayEnd) {
           elapsed = 0;
           timer?.cancel();
         }
@@ -1488,6 +1503,8 @@ class _CioState extends State<Cio> {
 
   Widget controls() {
     final playing = timer?.isActive ?? false;
+    final cursor = (viewing ? recorded[tick].stamp : fixture(first, tick).stamp)
+        .add(Duration(seconds: reverseReplay ? -elapsed : elapsed));
     String stamp(int t) =>
         time(viewing ? recorded[t].stamp : sample(first, t, exp, day).stamp);
     return panel([
@@ -1525,8 +1542,8 @@ class _CioState extends State<Cio> {
       gap,
       pair(
         text(
-          playing
-              ? '${time((viewing ? recorded[tick].stamp : fixture(first, tick).stamp).add(Duration(seconds: elapsed)))}:${two(elapsed % 60)} IST'
+          playing || elapsed != 0
+              ? '${time(cursor)}:${two(cursor.second)} IST'
               : '${stamp(tick)} IST',
           18,
         ),
@@ -1551,7 +1568,7 @@ class _CioState extends State<Cio> {
             icon: const Icon(Icons.replay),
             onPressed: () => update(() {
               elapsed = 0;
-              tick = start;
+              tick = replayOrigin;
             }),
           ),
           IconButton(
@@ -1589,7 +1606,9 @@ class _CioState extends State<Cio> {
       ),
       text(
         viewing
-            ? 'Recorded snapshots • actual receipt intervals'
+            ? (reverseReplay
+                  ? 'Reverse • Latest to first'
+                  : 'Forward • First to latest')
             : '3 sample sessions  •  5 min per frame',
         11,
         p.sub,
