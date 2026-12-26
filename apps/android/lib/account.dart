@@ -10,6 +10,90 @@ extension Account on _CioState {
     'Edit Profile',
     (_) => GuestEditor(guest, prefs, (value) => update(() => guest = value)),
   );
+  void aboutTmt() {
+    String? failed;
+    sheet(
+      'About TMT CIO',
+      (refreshSheet) => Builder(
+        builder: (aboutContext) {
+          Widget link(IconData icon, String label, String address) => ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: Icon(icon, color: p.blue),
+            title: Text(label),
+            trailing: const Icon(Icons.open_in_new, size: 18),
+            onTap: () async {
+              bool opened;
+              try {
+                opened = await launchUrl(
+                  Uri.parse(address),
+                  mode: LaunchMode.externalApplication,
+                );
+              } catch (_) {
+                opened = false;
+              }
+              if (aboutContext.mounted)
+                refreshSheet(() => failed = opened ? null : address);
+            },
+          );
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              text(
+                'TMT CIO – Market Intelligence',
+                16,
+                p.blue,
+                FontWeight.w700,
+              ),
+              gap,
+              const Text(
+                'TMT CIO is a market intelligence platform by The Marathi Trader, designed to help traders understand market sentiment through data-driven insights and Open Interest (OI) analysis.',
+              ),
+              gap,
+              text('Developed by The Marathi Trader', 14, p.ink),
+              small,
+              text(
+                'Trade with Data. Follow Rules. Stay Disciplined.',
+                13,
+                p.green,
+              ),
+              gap,
+              text(
+                'Trading involves market risk. TMT CIO provides analytical insights and does not guarantee profits or trading accuracy.',
+                13,
+                p.sub,
+                FontWeight.w400,
+              ),
+              const Divider(),
+              link(
+                Icons.language,
+                'www.themarathitrader.com',
+                'https://www.themarathitrader.com',
+              ),
+              link(
+                Icons.play_circle_outline,
+                'YouTube',
+                'https://youtube.com/@the_marathi_trader-hz9mq?si=efYIiGJ8m5F8U_Io',
+              ),
+              link(
+                Icons.camera_alt_outlined,
+                'Instagram',
+                'https://www.instagram.com/themarathitrader_official?hvrq=MWhid2JrcWdxaDU4bg==',
+              ),
+              if (failed != null)
+                SelectableText(
+                  'Could not open link. Copy it into your browser.\n$failed',
+                ),
+              TextButton(
+                onPressed: () => Navigator.pop(aboutContext),
+                child: const Text('Close'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
   void policy(bool privacy) => sheet(
     privacy ? 'Privacy policy' : 'Terms & conditions',
     (_) => text(
@@ -253,15 +337,7 @@ extension Account on _CioState {
           '',
           () => policy(false),
         ),
-        tile(
-          Icons.info_outline,
-          'About TMT CIO',
-          'Version 1.2.15',
-          () => sheet(
-            'TMT CIO',
-            (_) => text('Market Intelligence • Android 1.2.15'),
-          ),
-        ),
+        tile(Icons.info_outline, 'About TMT CIO', 'Version 1.2.16', aboutTmt),
         tile(Icons.restart_alt, 'Restart introduction', '', () {
           prefs.setBool('ready', false);
           update(() {

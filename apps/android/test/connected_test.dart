@@ -83,13 +83,18 @@ void main() {
       expect(find.text('Upstox'), findsNothing);
       expect(find.text('PCR scope'), findsNothing);
       await tap(find.text('About TMT CIO'));
-      expect(
-        find.textContaining('Market Intelligence • Android'),
-        findsOneWidget,
-      );
+      expect(find.text('TMT CIO – Market Intelligence'), findsOneWidget);
       expect(find.textContaining('CIO ='), findsNothing);
-      await t.tapAt(const Offset(25, 60));
-      await t.pumpAndSettle();
+      for (final label in [
+        'Developed by The Marathi Trader',
+        'www.themarathitrader.com',
+        'YouTube',
+        'Instagram',
+      ]) {
+        expect(find.text(label), findsOneWidget);
+      }
+      await t.ensureVisible(find.text('Close'));
+      await tap(find.text('Close'));
       await tap(find.text('Restart introduction'));
       expect(prefs.getBool('ready'), false);
       await tap(find.text('Next'));

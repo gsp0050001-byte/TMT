@@ -197,7 +197,7 @@ void main() {
       await t.pumpAndSettle();
       for (final symbol in ['BANKNIFTY', 'NIFTY']) {
         await tap(find.text(symbol));
-        expect(find.text('ATM Price'), findsOneWidget);
+        expect(find.text('ATM Cost'), findsOneWidget);
         expect(find.text('₹103.00'), findsOneWidget);
         expect(find.text('+3.00 pts'), findsOneWidget);
         expect(find.text('Put / Call Ratio'), findsNothing);
