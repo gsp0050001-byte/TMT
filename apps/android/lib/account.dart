@@ -79,6 +79,11 @@ extension Account on _CioState {
                 'Instagram',
                 'https://www.instagram.com/themarathitrader_official?hvrq=MWhid2JrcWdxaDU4bg==',
               ),
+              link(
+                Icons.telegram,
+                'Telegram',
+                'https://t.me/the_marathi_trader',
+              ),
               if (failed != null)
                 SelectableText(
                   'Could not open link. Copy it into your browser.\n$failed',
@@ -337,7 +342,7 @@ extension Account on _CioState {
           '',
           () => policy(false),
         ),
-        tile(Icons.info_outline, 'About TMT CIO', 'Version 1.2.16', aboutTmt),
+        tile(Icons.info_outline, 'About TMT CIO', 'Version 1.2.17', aboutTmt),
         tile(Icons.restart_alt, 'Restart introduction', '', () {
           prefs.setBool('ready', false);
           update(() {

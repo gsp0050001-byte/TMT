@@ -20,12 +20,18 @@ class PremiumCard extends StatelessWidget {
         ? p.green
         : p.red;
     if (compact) {
+      final cost = f?.currentPremium;
       Widget line(String value, double size, Color color) =>
           Center(child: fit(text(value, size, color)));
       return panel([
         line(name, 13, p.ink),
         small,
-        line(f == null ? 'ATM —' : 'ATM  ${fmt(f.atm)}', 12, p.blue),
+        line('ATM Cost', 12, p.sub),
+        line(
+          cost == null ? 'Data Unavailable' : '₹${fmt(cost, 2)}',
+          cost == null ? 12 : 16,
+          cost == null ? p.sub : p.blue,
+        ),
         Divider(color: p.line, height: 18),
         line('Decay', 12, p.sub),
         small,

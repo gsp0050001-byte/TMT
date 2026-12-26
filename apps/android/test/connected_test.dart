@@ -90,6 +90,7 @@ void main() {
         'www.themarathitrader.com',
         'YouTube',
         'Instagram',
+        'Telegram',
       ]) {
         expect(find.text(label), findsOneWidget);
       }

@@ -188,6 +188,8 @@ void main() {
       position.jumpTo(position.maxScrollExtent);
       await t.pumpAndSettle();
       expect(cards, findsNWidgets(2));
+      expect(find.text('ATM Cost'), findsNWidgets(2));
+      expect(find.text('₹103.00'), findsNWidgets(2));
       expect(find.text('Decay'), findsNWidgets(2));
       expect(find.text('Current premium'), findsNothing);
       expect(find.text('Opening premium'), findsNothing);
