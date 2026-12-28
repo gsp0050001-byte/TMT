@@ -239,7 +239,7 @@ class _CioState extends State<Cio> {
         .updates(liveExp)
         .listen(
           (data) {
-            if (!mounted || request != id) return;
+            if (!mounted || request != id || data['heartbeat'] == true) return;
             try {
               final closing =
                   brokerStatus != 'market closed' &&
@@ -267,7 +267,7 @@ class _CioState extends State<Cio> {
                 final date = receipt(price['ts']);
                 if (!spot.isFinite ||
                     spot <= 0 ||
-                    ist().difference(date).inSeconds.abs() > 45) {
+                    ist().difference(date).inSeconds.abs() > 345) {
                   live.remove(i);
                   quotes.remove(i);
                   brokerStatus = 'Stale';
@@ -290,7 +290,9 @@ class _CioState extends State<Cio> {
                     throw const FormatException();
                   final frame = decodeFrame(raw);
                   remember(i, true, frame.stamp, frame.score);
-                  cioSession.add(i, frame, raw["expiry"]);
+                  if (frame.stamp.minute % 15 == 0) {
+                    cioSession.add(i, frame, raw["expiry"]);
+                  }
                   final history = live[i] ??= [];
                   if (history.isEmpty ||
                       frame.stamp.isAfter(history.last.stamp))
@@ -298,7 +300,7 @@ class _CioState extends State<Cio> {
                   if (history.length > 300) history.removeAt(0);
                 }
                 if (live[i] != null &&
-                    ist().difference(live[i]!.last.stamp).inSeconds.abs() > 45)
+                    ist().difference(live[i]!.last.stamp).inSeconds.abs() > 345)
                   live.remove(i);
               }
               retrySeconds = 1;
@@ -331,7 +333,7 @@ class _CioState extends State<Cio> {
       return;
     }
     refresh();
-    poll = Timer.periodic(const Duration(seconds: 15), (_) => refresh());
+    poll = Timer.periodic(const Duration(minutes: 5), (_) => refresh());
   }
 
   int request = 0;
@@ -348,7 +350,9 @@ class _CioState extends State<Cio> {
         contracts[i] = List<String>.from(item['dates']);
         if (item['frame'] != null) {
           final f = decodeFrame(item['frame']);
-          cioSession.add(i, f, item['frame']['expiry']);
+          if (f.stamp.minute % 15 == 0) {
+            cioSession.add(i, f, item['frame']['expiry']);
+          }
           final list = live[i] ??= [];
           if (list.isEmpty || list.last.stamp != f.stamp) list.add(f);
           if (list.length > 1500) list.removeAt(0);
@@ -459,7 +463,7 @@ class _CioState extends State<Cio> {
     final id = ++dateRequest;
     final key = dayKey(date), rank = exp, latest = !past && closed;
     final query =
-        'day=$key&rank=$rank&latest=${latest ? 1 : 0}&scope=nse&ohlc=1&premium=1';
+        'day=$key&rank=$rank&latest=${latest ? 1 : 0}&scope=nse&ohlc=1&premium=1&history=15';
     update(() {
       fetching = true;
       recordingError = null;
@@ -1460,7 +1464,7 @@ class _CioState extends State<Cio> {
       ], pad: 12),
       if (showQuotes && feed is DeviceFeed)
         text(
-          'OI updated • ${time(f.stamp)}:${two(f.stamp.second)} IST · 15s interval',
+          'OI updated • ${time(f.stamp)}:${two(f.stamp.second)} IST · 5 min interval',
           11,
           p.sub,
         ),

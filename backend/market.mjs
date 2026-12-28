@@ -90,10 +90,22 @@ export function validRule(r) {
     (r.type === 5 || Number.isFinite(r.value))
   );
 }
+export const LIVE_MS = 300000;
+export const HISTORY_MS = 900000;
+
+// IST (+05:30) shares UTC's five- and fifteen-minute boundaries.
+export function sampleSlot(now) {
+  const minute = Math.floor((now + 19800000) / 60000) % 1440;
+  if (minute < 555 || minute >= 930 || now % LIVE_MS >= 60000) return null;
+  return Math.floor(now / LIVE_MS);
+}
+
 export class Broker {
   constructor(save, onUnauthorized) {
     this.onUnauthorized = onUnauthorized;
     this.save = save;
+    this.sampled = false;
+    this.attempts = new Map();
     this.reset();
   }
   reset(token) {
@@ -221,6 +233,8 @@ export class Broker {
   async collect() {
     const token = this.token;
     if (!token || this.busy) return;
+    const slot = this.sampled ? sampleSlot(Date.now()) : null;
+    if (this.sampled && slot == null) return;
     this.busy = true;
     try {
       const day = dateIST(Date.now());
@@ -237,6 +251,12 @@ export class Broker {
             Date.now() - (this.prices[i]?.ts ?? 0) > 45000
           )
             return;
+          if (this.sampled) {
+            // Wait for an actual tick from this window. No retries or invented bars.
+            if (!this.prices[i] || this.prices[i].ts < slot * LIVE_MS ||
+                this.attempts.get(i) === slot) return;
+            this.attempts.set(i, slot);
+          }
           if (!this.expiries[i]) {
             const data = await this.get(
               "v2/option/contract",
@@ -278,7 +298,12 @@ export class Broker {
             )
               continue;
             rows.sort((a, b) => a.strike_price - b.strike_price);
+            if (this.sampled && Math.floor(ts / LIVE_MS) !== slot) continue;
             const frame = { i, expiry, ts, spot: price.spot, rows };
+            if (this.sampled) {
+              frame.slotStart = slot * LIVE_MS;
+              frame.priceTs = price.ts;
+            }
             metrics(rows, frame.spot);
             this.frames[i + ":" + expiry] = frame;
             this.save(frame, this.expiries[i].indexOf(expiry));

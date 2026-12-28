@@ -6,15 +6,19 @@ export function allowed(header, hashes) {
   return (hashes || "").split(",").includes(digest);
 }
 
+import { LIVE_MS } from "./market.mjs";
+
 // Each line contains spot prices. Send a chain only when its timestamp changes.
 export function update(broker, rank, previous, now = Date.now()) {
-  const fresh = v => v && v.ts <= now + 2000 && now - v.ts < 45000;
+  const fresh = v => v && v.ts <= now + 2000 &&
+    now - v.ts < (broker.sampled ? LIVE_MS + 45000 : 45000);
   const items = [0, 1].map(i => {
     const open = broker.open.NSE_INDEX === 2;
     const dates = broker.expiries[i] || [];
     const expiry = dates[Math.min(rank, dates.length - 1)];
-    const price = open && fresh(broker.prices[i]) ? broker.prices[i] : null;
     const f = broker.frames[i + ":" + expiry];
+    const quote = broker.sampled ? f && {spot:f.spot, ts:f.priceTs} : broker.prices[i];
+    const price = open && fresh(quote) ? quote : null;
     const frame = price && fresh(f) ? f : null;
     const item = { dates, price };
     if (!frame || previous[i] !== frame.ts) item.frame = frame;
@@ -34,11 +38,17 @@ export function stream(res, broker, rank) {
     "Cache-Control": "no-store, no-transform",
   });
   const previous = [];
+  let lastKey;
   const send = () => {
     if (res.writableNeedDrain) return;
-    res.write(JSON.stringify(update(broker, rank, previous)) + "\n");
+    const data = update(broker, rank, previous);
+    const key = JSON.stringify([data.state, previous, data.items.map(x=>x.price?.ts)]);
+    // Keep the socket alive without re-sending the option chain or polling Upstox.
+    if (broker.sampled && key === lastKey) data.heartbeat = true;
+    lastKey = key;
+    res.write(JSON.stringify(data) + "\n");
   };
-  const timer = setInterval(send, 1000);
+  const timer = setInterval(send, 4000);
   res.once("close", () => clearInterval(timer));
   send();
 }

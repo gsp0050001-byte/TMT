@@ -26,7 +26,7 @@ class DeviceFeed {
         ..followRedirects = false;
       final response = await client
           .send(req)
-          .timeout(const Duration(seconds: 12));
+          .timeout(const Duration(seconds: 120));
       if (response.statusCode == 403) throw const AccessDenied();
       if (response.statusCode != 200 ||
           response.headers['content-type']?.startsWith('application/json') !=
@@ -34,7 +34,7 @@ class DeviceFeed {
         throw const FormatException('Recording service unavailable');
       return jsonDecode(
             await response.stream.bytesToString().timeout(
-              const Duration(seconds: 25),
+              const Duration(seconds: 120),
             ),
           )
           as Map;
@@ -67,7 +67,7 @@ class DeviceFeed {
       final lines = result.stream
           .transform(utf8.decoder)
           .transform(const LineSplitter())
-          .timeout(const Duration(seconds: 8));
+          .timeout(const Duration(seconds: 16));
       await for (final line in lines) {
         final data = jsonDecode(line) as Map;
         if (data['items'] is! List || ![2, 3].contains(data['items'].length))

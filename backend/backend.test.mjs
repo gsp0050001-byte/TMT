@@ -2,6 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { metrics, packet, dateIST, validRule, Broker } from "./market.mjs";
 import { create } from "./server.mjs";
+import { update } from "./stream.mjs";
+import { sampleSlot } from "./market.mjs";
 const rows = Array.from({ length: 11 }, (_, i) => ({
   strike_price: 100 + i,
   call_options: { market_data: { oi: 5800, prev_oi: 1000 } },
@@ -225,4 +227,46 @@ test('premium uses 09:15 IST for the same expiry and strike and survives replay'
  assert.equal(other.premium[3],undefined);
  const result=await(await fetch('http://127.0.0.1:'+app.server.address().port+'/live?day='+day+'&premium=1')).json();
  assert.deepEqual(result.items[0].frames[0][3],[105,60,30,65,45]);
+});
+
+test('IST scheduled five-minute quotes, deduplication, expiry and quarter-hour storage', async t => {
+  const day='2025-02-03', expiry='2025-02-06';
+  const start=Date.parse(day+'T09:15:00+05:30');
+  const app=create({DB_PATH:':memory:',MARKET_PUBLIC_READ:'enabled',DEVICE_HISTORY:'enabled'});
+  t.after(()=>app.close());
+  const b=app.broker;
+  b.sampled=true;
+  b.token='fixture';
+  b.state='connected';
+  b.open.NSE_INDEX=2;
+  let calls=0;
+  b.get=async (path,{instrument_key})=>{
+    if(path.endsWith('/contract'))return [{expiry}];
+    calls++;
+    return rows.map(r=>({...r,expiry,underlying_key:instrument_key}));
+  };
+  assert.equal(sampleSlot(start-1),null);
+  assert.equal(sampleSlot(start+375*60000),null);
+  const clock=Date.now;
+  try {
+    for (const m of [0,5,10,15,20,25,30,35]) {
+      const now=start+m*60000+3000;
+      Date.now=()=>now;
+      b.prices={0:{ts:now,spot:105},1:{ts:now,spot:105}};
+      await b.collect();
+      await b.collect();
+      b.prices[0]={ts:now+60000,spot:106};
+      Date.now=()=>now+60000;
+      await b.collect();
+      assert.equal(update(b,0,[],now+299000).items[0].price.spot,105);
+      assert.equal(update(b,0,[],now+346000).items[0].price,null);
+    }
+  } finally {Date.now=clock}
+  assert.equal(calls,16);
+  await new Promise(done=>app.server.listen(0,'127.0.0.1',done));
+  for(const suffix of ['', '&history=15']){
+    const data=await(await fetch('http://127.0.0.1:'+app.server.address().port+'/live?day='+day+suffix)).json();
+    for(const item of data.items)
+      assert.deepEqual(item.frames.map(r=>Math.floor((r[0]-start)/60000)),[0,15,30]);
+  }
 });

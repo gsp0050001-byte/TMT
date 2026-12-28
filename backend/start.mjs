@@ -20,7 +20,9 @@ if (process.env.UPSTOX_VAULT_KEY && process.env.UPSTOX_ACCESS_TOKEN)
   throw Error("Remove UPSTOX_ACCESS_TOKEN when using encrypted storage");
 const app = create(process.env);
 if (process.env.UPSTOX_ACCESS_TOKEN) app.broker.reset(process.env.UPSTOX_ACCESS_TOKEN);
-setInterval(() => app.broker.collect(), 15000);
+// Local clock only. The broker admits one collection per index per five-minute slot.
+app.broker.sampled = true;
+setInterval(() => app.broker.collect(), 3000);
 setInterval(
   () => app.drain().catch(() => console.error("Notification dispatch failed")),
   5000,

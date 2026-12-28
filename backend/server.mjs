@@ -1,11 +1,11 @@
 import { tokenVault } from "./vault.mjs";
-import { allowed, stream } from "./stream.mjs";
+import { allowed, stream, update } from "./stream.mjs";
 import { createServer } from "node:http";
 import { DatabaseSync } from "node:sqlite";
 import { gzipSync, gunzipSync } from "node:zlib";
 import { randomUUID } from "node:crypto";
 import { GoogleAuth } from "google-auth-library";
-import { Broker, indices, metrics, validRule, tripped, dateIST } from "./market.mjs";
+import { Broker, LIVE_MS, HISTORY_MS, indices, metrics, validRule, tripped, dateIST } from "./market.mjs";
 
 const json = JSON.stringify;
 const names = ["NIFTY", "BANKNIFTY"];
@@ -129,18 +129,21 @@ export function create(env, identity, sendPush) {
     if(detail.slice(1).some(positive)) frame.premium=detail;
     db.exec("BEGIN IMMEDIATE");
     try {
-      const compressed = gzipSync(json(frame));
-      db.prepare("insert into session_tail values (?,?,?,?,?) on conflict(day,i,expiry) do update set ts=excluded.ts,data=excluded.data where excluded.ts>session_tail.ts")
-        .run(day,i,expiry,ts,compressed);
-      // Save one real receipt per five-minute interval, never fill gaps.
-      db.prepare("insert or ignore into frames values (?,?,?,?,?,?)").run(
-        day,
-        i,
-        expiry,
-        Math.floor(ts / 300000),
-        ts,
-        compressed,
-      );
+      // Keep legacy slot keys and existing imports. Only quarter-hour snapshots
+      // are persisted by the scheduled collector. Alerts still run every five minutes.
+      if (frame.slotStart == null || frame.slotStart % HISTORY_MS === 0) {
+        const compressed = gzipSync(json(frame));
+        db.prepare("insert into session_tail values (?,?,?,?,?) on conflict(day,i,expiry) do update set ts=excluded.ts,data=excluded.data where excluded.ts>session_tail.ts")
+          .run(day,i,expiry,ts,compressed);
+        db.prepare("insert or ignore into frames values (?,?,?,?,?,?)").run(
+          day,
+          i,
+          expiry,
+          Math.floor(ts / LIVE_MS),
+          ts,
+          compressed,
+        );
+      }
       for (const { uid, data } of db.prepare("select * from rules").all()) {
         if (!members.has(uid)) continue;
         const rules = JSON.parse(data);
@@ -249,7 +252,7 @@ export function create(env, identity, sendPush) {
     })();
     pendingBars.set(key,job);
     let rows=[]; try {rows=await job;return rows;} catch {return [];}
-    finally {pendingBars.delete(key);if(retryAfter.size>=24)retryAfter.clear(); retryAfter.set(key,{until:Date.now()+60000,rows});}
+    finally {pendingBars.delete(key);if(retryAfter.size>=24)retryAfter.clear(); retryAfter.set(key,{until:(Math.floor(Date.now()/HISTORY_MS)+1)*HISTORY_MS,rows});}
   }
   async function session(q, reply) {
     const requested = q.get("day"), today = dateIST(Date.now());
@@ -270,7 +273,13 @@ export function create(env, identity, sendPush) {
         const rows = db.prepare("select ts,data from frames where day=? and i=? and expiry=? order by ts limit 288").all(day,i,expiry);
         const last = db.prepare("select ts,data from session_tail where day=? and i=? and expiry=?").get(day,i,expiry);
         if (last && last.ts > rows.at(-1)?.ts) rows.push(last);
+        const seen = new Set();
         for (const row of rows) {
+          if (q.get('history') === '15') {
+            const slot = Math.floor(row.ts / HISTORY_MS);
+            if (row.ts % HISTORY_MS >= LIVE_MS || seen.has(slot)) continue;
+            seen.add(slot);
+          }
           const f = JSON.parse(gunzipSync(row.data));
           if(f.i !== i || f.expiry !== expiry || dateIST(f.ts)!==day) continue;
           frames.push([f.ts,f.spot,f.rows.map(r=>{
@@ -483,6 +492,7 @@ export function create(env, identity, sendPush) {
       }
       if (path === "/snapshot") {
         const rank = q.get("rank") === "1" ? 1 : 0;
+        if (broker.sampled) return reply(update(broker, rank, []));
         return reply({
           state: broker.state,
           items: names.map((_, i) => {

@@ -6,7 +6,7 @@ import {dateIST,metrics} from './market.mjs';
 const interval=300000;
 async function get(query){
   const r=await fetch('http://127.0.0.1:17321/live?rank=0'+query,
-    {signal:AbortSignal.timeout(20000),redirect:'error'});
+    {signal:AbortSignal.timeout(120000),redirect:'error'});
   if(!r.ok) throw Error('Backend HTTP '+r.status);
   if(query) return r.json();
   const reader=r.body.pipeThrough(new TextDecoderStream()).getReader();
@@ -40,20 +40,20 @@ function audit(f){
 }
 
 export function verify(db,live,archive,now){
-  const day=dateIST(now), slot=Math.floor(now/interval);
+  const day=dateIST(now), slot=Math.floor(now/(3*interval))*3;
   return ['NIFTY','BANKNIFTY'].map((name,i)=>{
     const item=live.items[i],expiry=item?.dates?.[0];
     const outcome=status=>({name,expiry,status});
     if(live.state!=='connected') return outcome('Feed: '+live.state);
     if(!expiry || !item.price || !item.frame || item.frame.expiry!==expiry ||
-      ![item.price.ts,item.frame.ts].every(t=>t>=now-45000 && t<=now+2000))
+      ![item.price.ts,item.frame.ts].every(t=>t>=now-345000 && t<=now+2000))
       return outcome('Missing fresh spot or chain');
     if(item.frame.i!==i || !(item.price.spot>0)) return outcome('Invalid live index or spot');
     const liveCIO=audit(item.frame);
     const saved=[];
-    const rows=db.prepare('SELECT slot,ts,data FROM frames WHERE day=? AND i=? AND expiry=? ORDER BY slot DESC LIMIT 2').all(day,i,expiry);
+    const rows=db.prepare('SELECT slot,ts,data FROM frames WHERE day=? AND i=? AND expiry=? AND slot%3=0 ORDER BY slot DESC LIMIT 2').all(day,i,expiry);
     if(rows.length<2) return outcome('Need two recorded slots, found '+rows.length);
-    if(rows[0].slot!==slot || rows[0].slot>slot || rows[0].slot!==rows[1].slot+1)
+    if(rows[0].slot!==slot || rows[0].slot!==rows[1].slot+3)
       return outcome('Stale or skipped slot');
     const a=archive.items[i];
     if(archive.day!==day||a?.dates?.[0]!==expiry) return outcome('Replay day/expiry mismatch');
@@ -77,10 +77,13 @@ if(import.meta.main){
     const live=await get('');
     console.log('Feed:',live.state);
     if(live.state!=='connected') throw Error('No active feed. Recording unverified.');
-    const archive=await get('&day='+dateIST(Date.now()));
+    const received=Date.now();
     const db=new DatabaseSync('data/tmt.sqlite',{readOnly:true,timeout:5000});
     try{
-      const checks=verify(db,live,archive,Date.now());
+      db.exec('BEGIN');
+      db.prepare('SELECT ts FROM frames LIMIT 1').get();
+      const archive=await get('&history=15&day='+dateIST(received));
+      const checks=verify(db,live,archive,received);
       console.table(checks);
       if(checks.some(c=>c.status!=='PASS'))process.exitCode=1;
     }finally{db.close()}
