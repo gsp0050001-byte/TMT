@@ -96,7 +96,7 @@ export const HISTORY_MS = 900000;
 // IST (+05:30) shares UTC's five- and fifteen-minute boundaries.
 export function sampleSlot(now) {
   const minute = Math.floor((now + 19800000) / 60000) % 1440;
-  if (minute < 555 || minute >= 930 || now % LIVE_MS >= 60000) return null;
+  if (minute < 555 || minute >= 930) return null;
   return Math.floor(now / LIVE_MS);
 }
 
@@ -114,8 +114,11 @@ export class Broker {
     this.ws?.terminate();
     this.ws = null;
     this.token = token;
+    this.attempts.clear();
+    this.stalledSlot = null;
     this.delay = 1000;
     this.state = token ? "connecting" : "authorization required";
+    this.samples = {};
     this.prices = {};
     this.open = {};
     this.frames = {};
@@ -140,13 +143,12 @@ export class Broker {
       this.reset();
       this.onUnauthorized?.();
     }
-    if (!res.ok || this.token !== token) throw Error("upstream unavailable");
+    if (!res.ok || this.token !== token) throw Object.assign(Error("upstream unavailable"), {status:res.status});
     return (await res.json()).data;
   }
   reconnect(token) {
     if (this.token !== token) return;
     this.state = "reconnecting";
-    this.frames = {};
     this.open = {};
     this.prices = {};
     clearTimeout(this.watch);
@@ -175,6 +177,7 @@ export class Broker {
       };
       ws.on("open", () => {
         alive();
+        this.connectedAt = Date.now();
         ws.send(
           Buffer.from(
             JSON.stringify({
@@ -211,6 +214,7 @@ export class Broker {
       this.open = p.marketInfo.segmentStatus;
       for (let i=0; i<indices.length; i++) {
         if (this.open.NSE_INDEX !== 2) {
+          delete this.samples[i];
           delete this.prices[i];
           for (const date of this.expiries[i] || []) delete this.frames[i + ":" + date];
         }
@@ -235,15 +239,24 @@ export class Broker {
     if (!token || this.busy) return;
     const slot = this.sampled ? sampleSlot(Date.now()) : null;
     if (this.sampled && slot == null) return;
+    // A socket can still answer pings while index ticks have stopped.
+    if (this.sampled && this.open.NSE_INDEX === 2 && this.ws &&
+        this.stalledSlot !== slot && Date.now() - this.connectedAt > 90000 &&
+        indices.every((_,i) => Date.now() - (this.prices[i]?.ts ?? 0) > 90000)) {
+      this.stalledSlot = slot;
+      this.ws.terminate();
+      return;
+    }
     this.busy = true;
     try {
       const day = dateIST(Date.now());
       if (this.day !== day) {
         this.expiries = {};
         this.frames = {};
+        this.samples = {};
         this.day = day;
       }
-      await Promise.allSettled(
+      const results = await Promise.allSettled(
         indices.map(async (instrument_key, i) => {
           const segment = "NSE_INDEX";
           if (
@@ -256,8 +269,9 @@ export class Broker {
             if (!this.prices[i] || this.prices[i].ts < slot * LIVE_MS ||
                 this.attempts.get(i) === slot) return;
             this.attempts.set(i, slot);
+            this.samples[i] = {...this.prices[i], slot, status:"loading chain"};
           }
-          if (!this.expiries[i]) {
+          if (!this.expiries[i]?.length) {
             const data = await this.get(
               "v2/option/contract",
               { instrument_key },
@@ -274,6 +288,7 @@ export class Broker {
               .sort()
               .slice(0, 2);
           }
+          if (!this.expiries[i].length) throw Error("no expiries");
           for (const expiry of this.expiries[i]) {
             const rows = await this.get(
               "v2/option/chain",
@@ -284,6 +299,7 @@ export class Broker {
               price = this.prices[i];
             if (
               this.token !== token ||
+              (this.sampled && this.samples[i]?.slot !== slot) ||
               !price ||
               ts - price.ts > 45000 ||
               this.open[segment] !== 2
@@ -307,9 +323,19 @@ export class Broker {
             metrics(rows, frame.spot);
             this.frames[i + ":" + expiry] = frame;
             this.save(frame, this.expiries[i].indexOf(expiry));
+            if (this.sampled && expiry === this.expiries[i][0]) this.samples[i].status = "ready";
           }
         }),
       );
+      if (this.sampled && token === this.token) results.forEach((result,i)=>{
+        const sample = this.samples[i];
+        if (sample?.slot !== slot || sample.status !== "loading chain") return;
+        const err = result.reason;
+        sample.status = err?.status ? 'HTTP ' + err.status :
+          err?.name === 'TimeoutError' ? 'chain timeout' :
+          ['no expiries','missing baseline','incomplete ATM window','invalid strikes'].includes(err?.message)
+            ? err.message : result.status === 'rejected' ? 'chain or storage error' : 'incomplete chain';
+      });
     } finally {
       this.busy = false;
     }

@@ -131,7 +131,7 @@ export function create(env, identity, sendPush) {
     try {
       // Keep legacy slot keys and existing imports. Only quarter-hour snapshots
       // are persisted by the scheduled collector. Alerts still run every five minutes.
-      if (frame.slotStart == null || frame.slotStart % HISTORY_MS === 0) {
+      if (frame.slotStart == null || (frame.slotStart % HISTORY_MS === 0 && ts - frame.slotStart < 60000)) {
         const compressed = gzipSync(json(frame));
         db.prepare("insert into session_tail values (?,?,?,?,?) on conflict(day,i,expiry) do update set ts=excluded.ts,data=excluded.data where excluded.ts>session_tail.ts")
           .run(day,i,expiry,ts,compressed);
@@ -329,6 +329,16 @@ export function create(env, identity, sendPush) {
         }
       }
       if (path === "/health") {
+        if (q.get("feed") === "1") {
+          const now=Date.now();
+          const age=ts=>Number.isFinite(ts)?Math.floor((now-ts)/1000):null;
+          return reply({state:broker.state,open:broker.open.NSE_INDEX===2,
+            indices:indices.map((name,i)=>({
+              name,tickAgeSec:age(broker.prices[i]?.ts),spotAgeSec:age(broker.samples[i]?.ts),
+              chainAgeSec:age(broker.frames[i+":"+broker.expiries[i]?.[0]]?.ts),
+              result:broker.samples[i]?.status ?? "no sample"
+            }))});
+        }
         if (q.get("cadence") === "1" && broker.sampled) {
           return reply({ok:true, liveMinutes:LIVE_MS/60000, historyMinutes:HISTORY_MS/60000,
             indices, historyEnabled:env.DEVICE_HISTORY === "enabled"});

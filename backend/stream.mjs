@@ -17,9 +17,14 @@ export function update(broker, rank, previous, now = Date.now()) {
     const dates = broker.expiries[i] || [];
     const expiry = dates[Math.min(rank, dates.length - 1)];
     const f = broker.frames[i + ":" + expiry];
-    const quote = broker.sampled ? f && {spot:f.spot, ts:f.priceTs} : broker.prices[i];
+    const sample = broker.samples[i];
+    const matched = f && sample && f.slotStart === sample.slot * LIVE_MS;
+    // Never attach an older option chain to a newer spot observation.
+    const quote = !broker.sampled ? broker.prices[i] : matched
+      ? {spot:f.spot, ts:f.priceTs}
+      : sample && {spot:sample.spot,ts:sample.ts};
     const price = open && fresh(quote) ? quote : null;
-    const frame = price && fresh(f) ? f : null;
+    const frame = price && (!broker.sampled || matched) && fresh(f) ? f : null;
     const item = { dates, price };
     if (!frame || previous[i] !== frame.ts) item.frame = frame;
     previous[i] = frame?.ts;

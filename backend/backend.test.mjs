@@ -270,3 +270,50 @@ test('IST scheduled five-minute quotes, deduplication, expiry and quarter-hour s
       assert.deepEqual(item.frames.map(r=>Math.floor((r[0]-start)/60000)),[0,15,30]);
   }
 });
+
+test('late tick recovers spot, failed chain never borrows prior slot or backfills history', async t=>{
+  const day='2025-02-03', expiry='2025-02-06';
+  const app=create({DB_PATH:':memory:',MARKET_PUBLIC_READ:'enabled',DEVICE_HISTORY:'enabled'});
+  t.after(()=>app.close());
+  const b=app.broker,clock=Date.now;
+  b.sampled=true; b.token='fixture'; b.state='connected'; b.open.NSE_INDEX=2;
+  let calls=0;
+  b.get=async (path,{instrument_key})=>{
+    if(path.endsWith('/contract'))return [{expiry}];
+    calls++;
+    if(calls===2) throw Object.assign(Error('test'),{status:429});
+    return rows.map(r=>({...r,expiry,underlying_key:instrument_key}));
+  };
+  const start=Date.parse(day+'T09:15:00+05:30');
+  try {
+    for(const m of [0,5,10,17]){
+      const now=start+m*60000+3000;
+      Date.now=()=>now;
+      b.prices[0]={ts:now,spot:105};
+      await b.collect();
+      await b.collect();
+      const item=update(b,0,[],now).items[0];
+      assert.equal(item.price.spot,105);
+      if(m===5){
+        assert.equal(item.frame,null);
+        assert.equal(b.samples[0].status,'HTTP 429');
+      }else assert.equal(item.frame.ts,now);
+    }
+    assert.equal(calls,4);
+    b.connectedAt=start;
+    let resets=0;
+    b.ws={terminate(){resets++}};
+    Date.now=()=>start+20*60000;
+    await b.collect(); await b.collect();
+    assert.equal(resets,1);
+    b.ws=null;
+  }finally{Date.now=clock}
+  await new Promise(done=>app.server.listen(0,'127.0.0.1',done));
+  const url='http://127.0.0.1:'+app.server.address().port;
+  const data=await(await fetch(url+'/live?day='+day)).json();
+  assert.equal(data.items[0].frames.length,1);
+  const health=await(await fetch(url+'/health?feed=1')).json();
+  assert.equal(health.indices[0].result,'ready');
+  assert.equal(health.indices[1].tickAgeSec,null);
+  assert.ok(!JSON.stringify(health).includes('fixture'));
+});
