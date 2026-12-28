@@ -71,3 +71,15 @@ test("public mode serves only anonymous read-only market routes", async t => {
     assert.equal((await get(path)).status,403);
   assert.equal((await get("/live","POST")).status,403);
 });
+
+test('installer verifies running cadence without loading a historical session', async t => {
+  const app=create({DB_PATH:":memory:",MARKET_PUBLIC_READ:"enabled",DEVICE_HISTORY:"enabled"});
+  t.after(()=>app.close());
+  await new Promise(done=>app.server.listen(0,"127.0.0.1",done));
+  const get=async suffix=>(await fetch("http://127.0.0.1:"+app.server.address().port+"/health"+suffix)).json();
+  assert.deepEqual(await get("?cadence=1"), {ok:true});
+  app.broker.sampled=true;
+  assert.deepEqual(await get(""), {ok:true});
+  assert.deepEqual(await get("?cadence=1"), {ok:true,liveMinutes:5,historyMinutes:15,
+    indices:["NSE_INDEX|Nifty 50","NSE_INDEX|Nifty Bank"],historyEnabled:true});
+});

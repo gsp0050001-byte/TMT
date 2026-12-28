@@ -18,7 +18,7 @@ New-Item -ItemType Directory -Path $backup | Out-Null
 foreach ($name in $files.Keys) {Copy-Item "$dir\$name" $backup}
 function Stop-TmtService($name,$port) {
     Stop-ScheduledTask -TaskName $name
-    for ($i=0; $i -lt 45; $i++) {
+    for ($i=0; $i -lt 120; $i++) {
         if ((Get-ScheduledTask -TaskName $name).State -ne 'Running' -and
             !(Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction SilentlyContinue)) {return}
         Start-Sleep -Seconds 1
@@ -26,38 +26,65 @@ function Stop-TmtService($name,$port) {
     throw "Port $port still busy. No process was forcibly terminated."
 }
 function Start-TmtService($name,$port,$exe) {
-    for ($i=0; $i -lt 45; $i++) {
-        if (($i % 10) -eq 0 -and (Get-ScheduledTask -TaskName $name).State -ne 'Running') {
-            Start-ScheduledTask -TaskName $name
-        }
-        Start-Sleep -Seconds 1
+    $deadline=(Get-Date).AddMinutes(3)
+    $reason='no listener'
+    $nextStart=Get-Date
+    do {
         $listener=@(Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction SilentlyContinue)
         if ($listener.Count -gt 0) {
-            if ((Get-Process -Id $listener[0].OwningProcess).Path -ne $exe) {throw "Unexpected listener on $port"}
-            Write-Host "$name listening on $port"
-            return
+            $proc=Get-Process -Id $listener[0].OwningProcess -ErrorAction SilentlyContinue
+            if ($proc -and $proc.Path -ne $exe) {throw "Unexpected listener on $port"}
+            if ($proc) {
+                try {
+                    $body = & curl.exe --noproxy '*' --max-time 8 -fsS "http://127.0.0.1:$port/health"
+                    if ($LASTEXITCODE -eq 0 -and ($body | ConvertFrom-Json).ok -eq $true) {
+                        Write-Host "$name healthy on $port"
+                        return
+                    }
+                    $reason="health failed, curl exit $LASTEXITCODE"
+                } catch { $reason=$_.Exception.Message }
+            }
+        } elseif ((Get-Date) -ge $nextStart) {
+            if ((Get-ScheduledTask -TaskName $name).State -ne 'Running') {
+                Start-ScheduledTask -TaskName $name
+            }
+            $nextStart=(Get-Date).AddSeconds(15)
         }
-    }
-    throw "$name startup timed out"
+        Start-Sleep -Seconds 2
+    } while ((Get-Date) -lt $deadline)
+    $result=(Get-ScheduledTaskInfo -TaskName $name).LastTaskResult
+    throw "$name startup timed out ($reason, task result $result)"
 }
 
+Get-Command curl.exe -ErrorAction Stop | Out-Null
 Write-Output "Backup $backup"
-Stop-TmtService $task 17321
+try { Stop-TmtService $task 17321 } catch {
+    $stopFailure=$_.Exception.Message
+    Write-Warning $stopFailure
+    Start-TmtService $task 17321 "$dir\node.exe"
+    throw $stopFailure
+}
 try {
     foreach ($name in $files.Keys) {Copy-Item -LiteralPath $files[$name] -Destination "$dir\$name" -Force}
     Start-TmtService $task 17321 "$dir\node.exe"
-    & "$dir\node.exe" -e "fetch('http://127.0.0.1:17321/live?history=15&day=2026-12-24',{signal:AbortSignal.timeout(120000)}).then(r=>r.json()).then(d=>{if(d.items?.length!==2)process.exitCode=1})"
-    if ($LASTEXITCODE) {throw 'Two-index response check failed'}
-    Push-Location $dir
-    try {
-        & "$dir\node.exe" --input-type=module -e "import {indices} from './market.mjs'; console.log(indices); if(indices.length!==2 || indices.some(k=>!k.startsWith('NSE_INDEX|')))process.exitCode=1"
-        if ($LASTEXITCODE) {throw 'Subscription list check failed'}
-    } finally {Pop-Location}
-    Write-Output 'NSE only: NIFTY and BANKNIFTY. Live 5 min / History 15 min IST.'
+    # Validate the running process rather than relying on one historical date.
+    $body = & curl.exe --noproxy '*' --max-time 20 -fsS 'http://127.0.0.1:17321/health?cadence=1'
+    if ($LASTEXITCODE) {throw "Cadence check failed, curl exit $LASTEXITCODE"}
+    $info = $body | ConvertFrom-Json
+    if (!$info.ok -or !$info.historyEnabled -or $info.liveMinutes -ne 5 -or
+        $info.historyMinutes -ne 15 -or ($info.indices -join ',') -ne 'NSE_INDEX|Nifty 50,NSE_INDEX|Nifty Bank') {
+        throw 'Running configuration does not match the 5/15 NSE update'
+    }
+    Write-Output 'UPDATE OK - Live 5 min / History 15 min IST - NIFTY and BANKNIFTY'
 } catch {
-    $failure=$_
-    Stop-TmtService $task 17321
-    foreach ($name in $files.Keys) {Copy-Item "$backup\$name" $dir -Force}
-    Start-TmtService $task 17321 "$dir\node.exe"
-    throw $failure
+    $failure=$_.Exception.Message
+    Write-Warning "Original update failure: $failure"
+    try {
+        Stop-TmtService $task 17321
+        foreach ($name in $files.Keys) {Copy-Item "$backup\$name" $dir -Force}
+        Start-TmtService $task 17321 "$dir\node.exe"
+    } catch {
+        throw "Update failed: $failure. Rollback error: $($_.Exception.Message). Backup $backup"
+    }
+    throw "Update failed: $failure. Previous backend restored."
 }

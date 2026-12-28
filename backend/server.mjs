@@ -328,7 +328,13 @@ export function create(env, identity, sendPush) {
           res.once("close", () => active--);
         }
       }
-      if (path === "/health") return reply({ ok: true });
+      if (path === "/health") {
+        if (q.get("cadence") === "1" && broker.sampled) {
+          return reply({ok:true, liveMinutes:LIVE_MS/60000, historyMinutes:HISTORY_MS/60000,
+            indices, historyEnabled:env.DEVICE_HISTORY === "enabled"});
+        }
+        return reply({ ok: true });
+      }
       if (path === "/oauth/callback") {
         const state = q.get("state"),
           entry = states.get(state);
